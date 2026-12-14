@@ -4,6 +4,7 @@ namespace Packvium\Execution;
 
 use Packvium\Support\CanonicalJson;
 use Packvium\Support\JsonValue;
+use Packvium\Support\PyFormat;
 
 /**
  * An execution plan derived from an already validated packing result.
@@ -53,30 +54,105 @@ final class Plan
      */
     public static function placementReference(int $containerIndex, $placement): array
     {
-        foreach (['item_type', 'orientation', 'position'] as $required) {
-            if (!JsonValue::has($placement, $required)) {
-                throw new ExecutionPlanException(
-                    "placement is missing a field the reference is built from: '$required'"
-                );
-            }
-        }
-        $position = JsonValue::get($placement, 'position');
+        $placement = self::object($placement, 'placement');
+        $position = self::object(self::field($placement, 'position', 'position'), 'position');
+        $itemType = self::field($placement, 'item_type', 'item_type');
+        $orientation = self::field($placement, 'orientation', 'orientation');
         $ticks = [];
         foreach (['x', 'y', 'z'] as $axis) {
-            $tick = JsonValue::get(JsonValue::get($position, $axis), 'ticks');
-            if ($tick === null || !\is_scalar($tick)) {
-                throw new ExecutionPlanException(
-                    "placement is missing a field the reference is built from: 'position.$axis.ticks'"
-                );
-            }
-            $ticks[$axis] = (int) $tick;
+            $coordinate = self::object(self::field($position, $axis, "position.$axis"), "position.$axis");
+            $ticks[$axis] = self::exactInteger(
+                self::field($coordinate, 'ticks', "position.$axis.ticks"),
+                "position.$axis.ticks"
+            );
         }
         return [
             'container_index' => $containerIndex,
-            'item_type' => JsonValue::get($placement, 'item_type'),
-            'orientation' => JsonValue::get($placement, 'orientation'),
+            'item_type' => $itemType,
+            'orientation' => $orientation,
             'position_ticks' => $ticks,
         ];
+    }
+
+    /**
+     * The refusal every engine gives for a field the reference is built from: its path inside
+     * the placement, so `"x": null`, a missing `ticks` and a null `position` each name the
+     * field that is wrong.
+     */
+    private static function missing(string $path): ExecutionPlanException
+    {
+        return new ExecutionPlanException(
+            'placement is missing a field the reference is built from: ' . PyFormat::repr($path)
+        );
+    }
+
+    /**
+     * `$holder[$key]`, refused when absent. O(1).
+     *
+     * @param mixed $holder
+     * @return mixed
+     */
+    private static function field($holder, string $key, string $path)
+    {
+        if (!JsonValue::has($holder, $key)) {
+            throw self::missing($path);
+        }
+        return JsonValue::get($holder, $key);
+    }
+
+    /**
+     * `$value` when it is a JSON object; a null or any other value is missing. O(1).
+     *
+     * @param mixed $value
+     * @return mixed
+     */
+    private static function object($value, string $path)
+    {
+        if (!JsonValue::isObject($value)) {
+            throw self::missing($path);
+        }
+        return $value;
+    }
+
+    /**
+     * A score entry or a coordinate in ticks, refused unless it is an exact integer: never a
+     * boolean, a numeric string or a float, `12.0` included, as Python's `isinstance(value, int)`
+     * reads them. A cast turned 12.7 into 12 and "12" into 12, so a malformed result produced a
+     * different reference instead of a refusal. O(1).
+     *
+     * @param mixed $value
+     */
+    private static function exactInteger($value, string $what): int
+    {
+        if (!\is_int($value)) {
+            throw new ExecutionPlanException(
+                "$what must be an exact integer, got " . PyFormat::repr(PyFormat::str($value))
+            );
+        }
+        return $value;
+    }
+
+    /**
+     * A result's or an alternative's score: absent or null reads as empty, a list as its exact
+     * integers, and anything else is refused rather than read -- `"12"` and `5` are not a
+     * score. O(n) in the entries.
+     *
+     * @param mixed $value
+     * @return list<int>
+     */
+    private static function scores($value): array
+    {
+        if ($value === null) {
+            return [];
+        }
+        if (!JsonValue::isList($value)) {
+            throw new ExecutionPlanException('score must be a list of exact integers');
+        }
+        $scores = [];
+        foreach ($value as $entry) {
+            $scores[] = self::exactInteger($entry, 'score');
+        }
+        return $scores;
     }
 
     /**
@@ -184,7 +260,7 @@ final class Plan
      */
     private static function alternative(int $index, array $winnerScore, $alternative): array
     {
-        $score = \array_map('intval', self::sequence(JsonValue::get($alternative, 'score')));
+        $score = self::scores(JsonValue::get($alternative, 'score'));
         $difference = self::firstDifference($winnerScore, $score);
         if ($difference === null) {
             $text = 'This option scored identically to the chosen one on every objective axis; '
@@ -224,7 +300,7 @@ final class Plan
             throw new ExecutionPlanException('a result without a status is not a validated result');
         }
         $containers = self::sequence(JsonValue::get($result, 'containers'));
-        $winnerScore = \array_map('intval', self::sequence(JsonValue::get($result, 'score')));
+        $winnerScore = self::scores(JsonValue::get($result, 'score'));
 
         $planContainers = [];
         foreach ($containers as $index => $container) {

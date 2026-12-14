@@ -18,6 +18,8 @@
  *   still keeps the share of its volume the packer asked to leave for void fill.
  * - `new NestedPacker(K)`: the K best carton sets travel up to the pallet level, so a
  *   carton set that looks worse on its own can win by fitting the pallet.
+ * - `bottom_gusset_depth` with `orientation: standing`: a pouch that stands on its
+ *   opened bottom, so a jar that must stay upright goes in tall.
  */
 declare(strict_types=1);
 
@@ -26,7 +28,7 @@ require dirname(__DIR__) . '/autoload.php';
 use Packvium\Config\PackingConfig;
 use Packvium\Domain\{Container, Dimensions, Item};
 use Packvium\Nested\{NestedPacker, PackingLevel};
-use Packvium\Serialization\ArrayCodec;
+use Packvium\Serialization\{ArrayCodec, InvalidRequestException};
 
 // Counted work decides every answer below, not the clock (see reproducibility.php); the
 // time limit is a fuse far above what these solves need.
@@ -186,5 +188,55 @@ echo <<<TEXT
   One sleeve is the better carton level on its own, so the greedy chain (width 1, the
   default) takes it and the locker cannot hold it. A width of 2 carries the two best
   carton sets up a level and keeps the one the locker scores best: two singles.
+
+TEXT;
+
+// --------------------------------------------------------------------------------------
+section('5. A pouch that stands on its bottom gusset');
+
+// The pouch lies 200 mm long, 150 mm wide and fills to 80 mm. The jars are 120 mm tall
+// and must stay upright, so lying flat it holds none of them.
+$pouch = [
+    'units' => ['length' => 'mm'],
+    'configuration' => CONFIGURATION,
+    'items' => [
+        ['id' => 'jar', 'quantity' => 2, 'weight' => '400 g', 'keep_upright' => true,
+         'dimensions' => ['length' => '70', 'width' => '70', 'height' => '120']],
+    ],
+    'containers' => [
+        ['id' => 'pouch', 'quantity' => 1,
+         'inner_dimensions' => ['length' => '200', 'width' => '150', 'height' => '80']],
+    ],
+];
+$boundaries = [
+    'lying flat:             ' => ['kind' => 'gusseted_bag', 'bottom_gusset_depth' => '80'],
+    'standing:               ' => ['kind' => 'gusseted_bag', 'bottom_gusset_depth' => '80', 'orientation' => 'standing'],
+    'standing, side gussets: ' => ['kind' => 'gusseted_bag', 'bottom_gusset_depth' => '80', 'side_gusset_depth' => '60',
+                                   'orientation' => 'standing'],
+];
+foreach ($boundaries as $label => $boundary) {
+    $pouch['containers'][0]['deformable_boundary'] = $boundary;
+    $packed = ArrayCodec::pack($pouch);
+    $filled = $packed['containers'] === [] ? '' : ', filled to ' . size($packed['containers'][0]['achieved_dimensions']);
+    printf("  %s%s, %d of 2 jars%s\n", $label, $packed['status'], placedCount($packed), $filled);
+}
+
+// Standing needs something to stand on. Without a bottom gusset the request is refused,
+// not packed as if it had one.
+$pouch['containers'][0]['deformable_boundary'] = ['kind' => 'gusseted_bag', 'side_gusset_depth' => '60', 'orientation' => 'standing'];
+try {
+    ArrayCodec::pack($pouch);
+} catch (InvalidRequestException $refusal) {
+    printf("  no bottom gusset:       refused, %s at %s\n", $refusal->reason(), $refusal->field());
+}
+echo <<<TEXT
+
+  Lying flat, the pouch fills to 80 mm and an upright jar is 120 mm tall. Standing,
+  it is packed in a W x H x L frame: across its 150 mm width, through its 80 mm
+  thickness, and up its 200 mm length. So the "filled to" sizes above read across,
+  through, up. The film must still reach round the load: across plus through is at
+  most the width plus the side gussets. One jar is 70 + 70 = 140 mm, inside 150. Two
+  side by side are 140 + 70 = 210 mm, which needs the 60 mm side gussets.
+  `inner_dimensions` in the result still echoes the pouch as declared, lying flat.
 
 TEXT;

@@ -1,8 +1,7 @@
 <?php
 declare(strict_types=1);
-namespace Packvium\Support\ResultValidation;
+namespace Packvium\Support;
 
-use Packvium\Support\ShortestFloat;
 
 /**
  * Python's `str()` and `repr()` for the values an issue detail prints.
@@ -37,7 +36,7 @@ final class PyFormat
         if (\is_string($value)) {
             return self::stringRepr($value);
         }
-        if (Json::isList($value) && $value !== []) {
+        if (JsonValue::isList($value) && $value !== []) {
             return self::listOf(\array_map([self::class, 'repr'], $value));
         }
         $pairs = [];

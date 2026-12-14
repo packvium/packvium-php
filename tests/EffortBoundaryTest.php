@@ -290,4 +290,16 @@ final class EffortBoundaryTest extends TestCase
             self::assertSame($limit < $full->placementsAttempted, $deadline->effortStopped(), "limit {$limit}");
         }
     }
+
+    /** A run of steps fits only when every counter the budget reads stays within its limit; a
+     *  counter with no limit never blocks it, and stats the budget does not read are never held. */
+    public static function testEffortRoomHoldsEachLimitedCounterAndOnlyTheCountedStats(): void
+    {
+        $stats = new SearchStats();
+        $stats->placementsAttempted = 3;
+        $deadline = Deadline::ofMilliseconds(60_000)->withEffort(new EffortBudget(maxPlacementAttempts: 5), $stats);
+        self::assertTrue($deadline->effortRoom($stats, 1000, 2, 1000));
+        self::assertFalse($deadline->effortRoom($stats, 0, 3, 0));
+        self::assertTrue($deadline->effortRoom(new SearchStats(), 0, 99, 0));
+    }
 }

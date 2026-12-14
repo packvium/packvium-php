@@ -101,7 +101,7 @@ final class Api
         Shape::keys($request, 'request', ['scope', 'context'], ['as_of', 'rule_versions']);
         $pin = self::exactlyOne($request, 'request', ['as_of', 'rule_versions']);
         $scope = Shape::enumCase(PolicyScope::class, $request['scope'], 'request.scope');
-        $context = Shape::map($request['context'], 'request.context');
+        $context = Shape::exactMap(Shape::map($request['context'], 'request.context'), 'request.context');
 
         try {
             $decision = self::decide($loaded->policies, $scope, $context, $request, $pin);

@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-namespace Packvium\Support\ResultValidation;
+namespace Packvium\Support;
 
 /**
  * The code points Python's `str.isprintable` rejects, from Unicode 14.0.0.

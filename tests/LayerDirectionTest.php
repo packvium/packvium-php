@@ -25,7 +25,10 @@ use RecursiveIteratorIterator;
  * import Domain, Serialization and Validation), `Config`, `Explain`, `Execution`, `Sequence`,
  * `Policy`, `Result`, `Artifacts`, `Revisions`. `Extension` and `Objective` have a number in the
  * document but no place in the dependency line; they sit under `Algorithm`, which depends on
- * their abstractions.
+ * their abstractions. The intelligence modules (`Pareto`, `Simulation`, `Outcomes`,
+ * `Recommendations`, `Holdout` and `Revisions\RevisionOutcomes`, docs/INTELLIGENCE-API.md) learn
+ * outside the feasibility core, so they sit above everything the packer is made of; their one
+ * other reach is into Commerce's registries, the only path from a recommendation to a change.
  */
 final class LayerDirectionTest extends TestCase
 {
@@ -57,6 +60,12 @@ final class LayerDirectionTest extends TestCase
         'Support\\RequestObjects' => 6,
         'Support\\RequestRules' => 6,
         'Support\\Internal' => 6,
+        'Pareto' => 8,
+        'Simulation' => 8,
+        'Outcomes' => 8,
+        'Recommendations' => 8,
+        'Holdout' => 8,
+        'Revisions\\RevisionOutcomes' => 8,
     ];
 
     private const COMMERCE = 'Commerce';
@@ -98,6 +107,12 @@ final class LayerDirectionTest extends TestCase
             'Objective/OpenDimensionSolutionScorer.php' => ['Algorithm\\RawSolution'],
             'Objective/ShippingCostSolutionScorer.php' => ['Algorithm\\RawSolution'],
             'Objective/SolutionScorer.php' => ['Algorithm\\RawSolution'],
+        ],
+        'An approved recommendation publishes through the append-only commerce registries (docs/INTELLIGENCE-API.md)' => [
+            'Recommendations/Recommendations.php' => [
+                'Commerce\\Catalog\\CatalogRegistry', 'Commerce\\Catalog\\Snapshot', 'Commerce\\Policy\\PolicyAction',
+                'Commerce\\Policy\\PolicyRegistry', 'Commerce\\Policy\\PolicyScope', 'Commerce\\Policy\\Predicate',
+            ],
         ],
         'Facades that delegate to a higher module which imports them back (R-01)' => [
             'Support/MeasureReading.php' => ['Support\\Internal\\MeasureOverflow'],

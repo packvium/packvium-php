@@ -504,7 +504,7 @@ final class PlanRevisionTest extends TestCase
     }
 
     /** @return array{0:list<stdClass>,1:list<?array<string,mixed>>} */
-    private static function chain(): array
+    public static function chain(): array
     {
         $root = PlanRevision::root(self::request());
         $firstArtifact = self::artifact(self::request());

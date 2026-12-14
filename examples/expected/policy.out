@@ -1,0 +1,55 @@
+
+==============================================================================
+1. No policy: everything in one carton
+==============================================================================
+  carton#1  bleach, flour, peas
+  packaging cost: 100
+
+==============================================================================
+2. From SEA1 in 2025: both rules apply
+==============================================================================
+  cooler#1  flour, peas
+  carton#1  bleach
+  packaging cost: 500
+
+  `cold-chain` sends the peas to the cooler, and `hazmat-food` keeps the bleach
+  and the flour apart. One of them rides with the peas, because the cooler has
+  room and a third container would cost more.
+
+==============================================================================
+3. The same order from PDX1, and from SEA1 in 2024
+==============================================================================
+  carton#1  flour, peas
+  carton#2  bleach
+  packaging cost: 200
+
+  carton#1  flour, peas
+  carton#2  bleach
+  packaging cost: 200
+
+  Both times only `hazmat-food` takes part: the peas go in a carton, and the
+  bleach still gets a carton of its own.
+
+==============================================================================
+4. No cooler offered: the rule is named
+==============================================================================
+  carton#1  flour
+  carton#2  bleach
+  not packed: peas#1, policy_rule (proven)
+    cold-chain@2: requires a container tagged 'cold', which none of the containers offered carries
+  packaging cost: 200
+
+  The peas carry the tag, and no offered container carries the one the rule
+  requires. That is a fact about the request, whatever the search does, so the
+  reason is `policy_rule`, proven, and the detail cites the rule as id@version.
+  Only `require_container_tag` is ever cited this way. When `separate_tags` leaves
+  an item out, that depends on what else was packed, so the engine does not claim
+  a proof.
+
+==============================================================================
+5. Rules without as_of are refused
+==============================================================================
+  invalid_request: policy.as_of is required whenever policy.rules is non-empty
+
+  There is no default instant. A guessed one would switch a restriction on or off
+  without anyone deciding it.

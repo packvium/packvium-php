@@ -8,7 +8,7 @@ use Packvium\Support\ResultValidation\Exact;
 use Packvium\Support\ResultValidation\Geometry;
 use Packvium\Support\ResultValidation\Json;
 use Packvium\Support\ResultValidation\Label;
-use Packvium\Support\ResultValidation\PyFormat;
+use Packvium\Support\PyFormat;
 use Packvium\Support\ResultValidation\Ratio;
 use Packvium\Support\ResultValidation\Units;
 use Packvium\Validation\MalformedResult;
@@ -30,9 +30,10 @@ final class ResultValidationTest extends TestCase
         'containers' => [['id' => 'box', 'inner_dimensions' => ['length' => '20', 'width' => '10', 'height' => '10']]],
     ];
 
-    /** The engine packages the validator may use: integer primitives and its own public types. */
+    /** The engine packages the validator may use: integer primitives, the Python formatter and its own public types. */
     private const ALLOWED = [
         'Packvium\\Support\\BigInt', 'Packvium\\Support\\SignedBigInt', 'Packvium\\Support\\ShortestFloat',
+        'Packvium\\Support\\PyFormat',
         'Packvium\\Validation\\MalformedResult', 'Packvium\\Validation\\ResultIssue',
     ];
 

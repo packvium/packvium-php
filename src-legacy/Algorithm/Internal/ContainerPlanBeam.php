@@ -42,8 +42,9 @@ final class ContainerPlanBeam
             foreach($beam as $plan){
                 if($plan['remaining']===[]||count($plan['packed'])>=$maximum){
                     $planScore=self::planScore($plan,$plan['remaining'],$config);
-                    if($planScore<$incumbentScore){$incumbent=$plan;$incumbentScore=$planScore;}
-                    continue;
+                    // One line with the branch above: PHP 8.4 records no line for a lone
+                    // `continue`, so coverage read it as never run although line 40 always is.
+                    if($planScore<$incumbentScore){$incumbent=$plan;$incumbentScore=$planScore;}continue;
                 }
                 foreach($ordered as $container){
                     if($nodes>=$nodeLimit)break;
@@ -68,9 +69,11 @@ final class ContainerPlanBeam
             if($reached||$expansions===[])break;
             $dominant=[];
             foreach($expansions as $plan){
-                $signature=implode('|',array_map(static function (ItemInstance $item): string {
+                // JSON keeps the id list injective: joined with '|', ids that contain '|' collided
+                // and a plan was dropped as dominated by a different one (A13-03).
+                $signature=json_encode([array_map(static function (ItemInstance $item): string {
                     return $item->id();
-                },$plan['remaining'])).'::'.json_encode($plan['inventory'],JSON_THROW_ON_ERROR);
+                },$plan['remaining']),$plan['inventory']],JSON_THROW_ON_ERROR);
                 $partialScore=self::planScore($plan,[],$config);
                 $previous=$dominant[$signature]??null;
                 if($previous===null||$partialScore<$previous[0])$dominant[$signature]=[$partialScore,$plan];
@@ -104,9 +107,15 @@ final class ContainerPlanBeam
     {
         $score=self::planScore($plan,[],$config);$index=$config->objective==='default'?1:2;
         $score[$index]+=self::additionalContainerLowerBound($plan,$containers);
-        $score[]=implode('|',array_map(static function (ItemInstance $item): string {
+        // Python breaks ties on the tuple of remaining ids, then the tuple of packed container
+        // ids. Each tuple is one text key joined by NUL, a byte below every id character, so
+        // byte order is the tuples' element-wise code-point order (A13-03).
+        $score[]=StableSorter::textKey(implode("\0",array_map(static function (ItemInstance $item): string {
             return $item->id();
-        },$plan['remaining']));
+        },$plan['remaining'])));
+        $score[]=StableSorter::textKey(implode("\0",array_map(static function (PackedContainer $container): string {
+            return $container->id();
+        },$plan['packed'])));
         return $score;
     }
 

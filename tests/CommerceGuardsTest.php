@@ -402,4 +402,17 @@ final class CommerceGuardsTest extends TestCase
             }
         }
     }
+
+    /** Two versions effective at the same instant: the later-published one is in force, as in
+     *  Python's `_resolve_effective`. No other test reaches that tie. */
+    public static function testTheLaterVersionWinsWhenTwoTakeEffectAtTheSameInstant(): void
+    {
+        $registry = new PolicyRegistry();
+        $class = [new Predicate(PolicyScope::HAZMAT, 'class', PolicyOperator::EQUALS, 3)];
+        $registry->publish('hazmat-gate', PolicyScope::HAZMAT, PolicyAction::ALLOW, $class, 10, 100);
+        $registry->publish('hazmat-gate', PolicyScope::HAZMAT, PolicyAction::REJECT, $class, 10, 100);
+        $decision = $registry->evaluate(PolicyScope::HAZMAT, ['class' => 3], 150);
+        self::assertFalse($decision->allowed);
+        self::assertSame(2, $decision->citation?->version);
+    }
 }

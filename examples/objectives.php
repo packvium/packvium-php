@@ -1,6 +1,6 @@
 <?php
 /**
- * Objectives: six ways to be "best", and the scenes where they disagree.
+ * Objectives: seven ways to be "best", and the scenes where they disagree.
  *
  * Run it:
  *
@@ -12,10 +12,11 @@
  * two objectives genuinely pick different containers, so the difference is visible
  * rather than asserted.
  *
- * The score is always a lexicographic vector of exact integers, never a float, and its
- * first key is always the unpacked count: no objective will ever leave an item behind to
- * save money. Every line below prints the whole vector, so each objective's key order
- * is on the page.
+ * The score is always a lexicographic vector of exact integers, never a float. Its first
+ * key is what was left behind: the unpacked count, or under `maximum_volume` the
+ * unpacked share of the volume. No objective will ever leave an item behind to save
+ * money. Every line below prints the whole vector, so each objective's key order is on
+ * the page.
  */
 declare(strict_types=1);
 
@@ -129,21 +130,41 @@ $mixed = [
     Item::create('gold', Dimensions::mm('100', '100', '100'), '500 g', quantity: 2, value: 90000),
     Item::create('gravel', Dimensions::mm('100', '100', '100'), '500 g', quantity: 2, value: 10),
 ];
-$result = (new Packer(new PackingConfig(objective: 'maximum_value', timeLimitMs: SAFETY_FUSE_MS)))->pack($mixed, $tiny);
-$kept = [];
-foreach ($result->containers as $container) {
-    foreach ($container->placements as $placement) {
-        $kept[] = $placement->instance->item->id;
+/** Which item types a result shipped and which it left behind, sorted. */
+$keptAndLeft = static function (PackingResult $result): string {
+    $kept = [];
+    foreach ($result->containers as $container) {
+        foreach ($container->placements as $placement) {
+            $kept[] = $placement->instance->item->id;
+        }
     }
-}
-$left = array_map(static fn ($u) => $u->instance->item->id, $result->unpacked);
-sort($kept);
-sort($left);
-printf("%-18s packed=%s left behind=%s\n", 'maximum_value', json_encode($kept), json_encode($left));
+    $left = array_map(static fn ($u) => $u->instance->item->id, $result->unpacked);
+    sort($kept);
+    sort($left);
+    return sprintf('packed=%s left behind=%s', json_encode($kept), json_encode($left));
+};
+$result = (new Packer(new PackingConfig(objective: 'maximum_value', timeLimitMs: SAFETY_FUSE_MS)))->pack($mixed, $tiny);
+printf("%-18s %s\n", 'maximum_value', $keptAndLeft($result));
 
 // -----------------------------------------------------------------------------------
-// Most objectives' results also say how far they can be from the best possible answer
-// (`shipping_cost` and `lowest_landed_cost` do not yet): `optimality.lower_bound` is a
+// `maximum_volume` -- when not everything fits, ship the most *volume*. It is the one
+// objective whose first key is not the unpacked count: it is the unpacked share of the
+// requested volume, and the count comes second. One pillow fills the box; two mugs fill
+// three fifths of it. `default` keeps the mugs, because two items beat one.
+// `maximum_volume` keeps the pillow, because it ships more of the order by volume.
+// -----------------------------------------------------------------------------------
+$pillowOrMugs = [
+    Item::create('pillow', Dimensions::mm('200', '100', '100'), '500 g', quantity: 1),
+    Item::create('mug', Dimensions::mm('100', '100', '60'), '300 g', quantity: 2),
+];
+foreach (['default', 'maximum_volume'] as $objective) {
+    $chosen = (new Packer(new PackingConfig(objective: $objective, timeLimitMs: SAFETY_FUSE_MS)))->pack($pillowOrMugs, $tiny);
+    printf("%-18s %s score=%s\n", $objective, $keptAndLeft($chosen), json_encode($chosen->score));
+}
+
+// -----------------------------------------------------------------------------------
+// Every objective's result also says how far it can be from the best possible answer:
+// `optimality.lower_bound` is a
 // score no packing that obeys the request can beat, computed from the request alone. A
 // complete result that attains it reports `proven_optimal`; any other carries the gap,
 // and one that leaves items behind says `best_found` even at a gap of 0.
@@ -160,3 +181,6 @@ printf("%-18s %s\n", 'open_dimension_height', $bound((new Packer(
     new PackingConfig(objective: 'open_dimension_height', timeLimitMs: SAFETY_FUSE_MS)
 ))->pack($widgets, [$snug, $roomy])));
 printf("%-18s %s\n", 'maximum_value', $bound($result));
+printf("%-18s %s\n", 'maximum_volume', $bound((new Packer(
+    new PackingConfig(objective: 'maximum_volume', timeLimitMs: SAFETY_FUSE_MS)
+))->pack($widgets, [$snug, $roomy])));

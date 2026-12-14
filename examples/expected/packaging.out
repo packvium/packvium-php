@@ -1,0 +1,62 @@
+
+==============================================================================
+1. A crate wider than the pallet deck
+==============================================================================
+  deck only:          best_found, 0 placed, crate refused: no_compatible_container_dimensions
+  50 mm overhang:     feasible, 1 placed
+  declared deck:      1200 x 800 x 1000 mm
+  achieved footprint: 1250 x 850 x 600 mm
+  crate at x=25 y=25 mm, 0.903529 of its base on the deck
+
+  Coordinates are measured from the corner of the overhang zone, so the deck starts
+  50 mm in. The crate is centred over it and passes each edge by 25 mm; only the
+  deck bears weight, so `support_ratio` is the share of its base the deck carries.
+  The pallet is billed, and handed up a level, at its achieved footprint when that is
+  larger than the deck.
+
+==============================================================================
+2. A gusseted mailer holds a layer a flat one cannot
+==============================================================================
+  flat bag:            best_found, 2 of 3 books
+  25 mm side gussets:  feasible, 3 of 3 books, filled to 200 x 100 x 60 mm
+
+  A bag that bulges trades width for height: a flat bag 150 mm wide admits a load
+  whose width plus height is at most 150 mm, so two books (100 + 40). The gussets
+  add their depth to that girth, 175 mm, and a third book (100 + 60) fits.
+
+==============================================================================
+3. A box cut to measure that keeps room for void fill
+==============================================================================
+  reserve 0.0:  cut to 210 x 210 x 210 mm, costs 305, 0.863838 of it filled
+  reserve 0.5:  cut to 260 x 260 x 260 mm, costs 446, 0.455166 of it filled
+
+  The tight cut is the smallest box on the machine's grid (60 mm, then steps of
+  25 mm) that holds the load. A reserve of 0.5 asks for half of the box to stay free
+  for void fill, which the tight box breaks, so the box is cut larger, and costs
+  more, until no more than half of it is load.
+
+==============================================================================
+4. A pallet level that chooses its cartons
+==============================================================================
+  new NestedPacker(1):  cartons ["sleeve#1"], locker leaves a carton out
+  new NestedPacker(2):  cartons ["single#1","single#2"], locker complete
+
+  One sleeve is the better carton level on its own, so the greedy chain (width 1, the
+  default) takes it and the locker cannot hold it. A width of 2 carries the two best
+  carton sets up a level and keeps the one the locker scores best: two singles.
+
+==============================================================================
+5. A pouch that stands on its bottom gusset
+==============================================================================
+  lying flat:             best_found, 0 of 2 jars
+  standing:               best_found, 1 of 2 jars, filled to 70 x 70 x 120 mm
+  standing, side gussets: feasible, 2 of 2 jars, filled to 140 x 70 x 120 mm
+  no bottom gusset:       refused, missing_field at /containers/0/deformable_boundary/bottom_gusset_depth
+
+  Lying flat, the pouch fills to 80 mm and an upright jar is 120 mm tall. Standing,
+  it is packed in a W x H x L frame: across its 150 mm width, through its 80 mm
+  thickness, and up its 200 mm length. So the "filled to" sizes above read across,
+  through, up. The film must still reach round the load: across plus through is at
+  most the width plus the side gussets. One jar is 70 + 70 = 140 mm, inside 150. Two
+  side by side are 140 + 70 = 210 mm, which needs the 60 mm side gussets.
+  `inner_dimensions` in the result still echoes the pouch as declared, lying flat.

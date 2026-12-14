@@ -280,6 +280,85 @@ final class ExecutionPlanTest extends TestCase
         }
     }
 
+    public static function testATickThatIsNotAnExactIntegerIsRefusedWithPythonsSpelling(): void
+    {
+        // Python's `str(value)`, quoted: a cast used to turn 12.7 into 12 and "12" into 12.
+        $cases = [
+            "'12.7'" => 12.7, "'12.0'" => 12.0, "'12'" => '12', "'True'" => true,
+            "'False'" => false, "'None'" => null, "\"['nested']\"" => ['nested'],
+        ];
+        foreach ($cases as $spelling => $ticks) {
+            $placement = self::placement('cube', 0, 0, 0);
+            $placement['position']['x']['ticks'] = $ticks;
+            self::assertThrowsMessage(
+                "position.x.ticks must be an exact integer, got $spelling",
+                static fn() => Plan::placementReference(0, $placement)
+            );
+        }
+    }
+
+    public static function testAMissingFieldIsNamedByItsPathInsideThePlacement(): void
+    {
+        $edits = [
+            'position.x.ticks' => static function (array &$placement): void { unset($placement['position']['x']['ticks']); },
+            'position.y' => static function (array &$placement): void { $placement['position']['y'] = null; },
+            'position.z' => static function (array &$placement): void { unset($placement['position']['z']); },
+            'position' => static function (array &$placement): void { $placement['position'] = null; },
+            'item_type' => static function (array &$placement): void { unset($placement['item_type']); },
+            'orientation' => static function (array &$placement): void { unset($placement['orientation']); },
+        ];
+        foreach ($edits as $path => $edit) {
+            $placement = self::placement('cube', 0, 0, 0);
+            $edit($placement);
+            self::assertThrowsMessage(
+                "placement is missing a field the reference is built from: '$path'",
+                static fn() => Plan::placementReference(0, $placement)
+            );
+        }
+        self::assertThrowsMessage(
+            "placement is missing a field the reference is built from: 'placement'",
+            static fn() => Plan::placementReference(0, 'cube')
+        );
+    }
+
+    public static function testAScoreThatIsNotAListOfExactIntegersIsRefused(): void
+    {
+        $shape = 'score must be a list of exact integers';
+        $cases = [
+            [['score' => '12'], $shape],
+            [['score' => 5], $shape],
+            [['score' => ['a' => 1]], $shape],
+            [['score' => [0, 1.5, 0, 0, 1000000]], "score must be an exact integer, got '1.5'"],
+            [['score' => [true, 1, 0, 0, 1000000]], "score must be an exact integer, got 'True'"],
+            [['score' => [0, '1', 0, 0, 1000000]], "score must be an exact integer, got '1'"],
+            [['alternatives' => [['score' => [0, 1, 0, 0, 1.5]]]], "score must be an exact integer, got '1.5'"],
+        ];
+        foreach ($cases as [$overrides, $message]) {
+            self::assertThrowsMessage($message, static fn() => Plan::build([], self::result($overrides)));
+        }
+    }
+
+    public static function testTheWinnersScoreIsCheckedBeforeAnyContainer(): void
+    {
+        $result = self::result(['score' => 5]);
+        $result['containers'][0]['placements'][0]['position'] = null;
+        self::assertThrowsMessage(
+            'score must be a list of exact integers',
+            static fn() => Plan::build([], $result)
+        );
+    }
+
+    private static function assertThrowsMessage(string $message, callable $callable): void
+    {
+        try {
+            $callable();
+        } catch (ExecutionPlanException $error) {
+            self::assertSame($message, $error->getMessage());
+            return;
+        }
+        self::fail("nothing was refused; expected: $message");
+    }
+
     public static function testAFieldThePlanListsThatIsNotAListIsRefused(): void
     {
         $alternatives = new \stdClass();
@@ -296,11 +375,12 @@ final class ExecutionPlanTest extends TestCase
 
     public static function testAnEmptyValueListsNothing(): void
     {
-        // Python reads these fields as `list(value or ())`, so every empty JSON value is no entries.
+        // Python reads these fields as `list(value or ())`, so every empty JSON value is no
+        // entries. A score is the exception: only an absent or null one reads as empty.
         $plan = Plan::build([], self::result([
             'unpacked_items' => new \stdClass(),
             'alternatives' => false,
-            'score' => '',
+            'score' => null,
         ]));
         self::assertSame([], $plan['unplaced']);
         self::assertSame([], $plan['alternatives']);

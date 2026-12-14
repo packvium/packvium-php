@@ -35,6 +35,11 @@ jobs:
           done
           echo "linted $count files"
       - run: php tests/run.php
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with: {python-version: "3.12"}
+      - name: Every example prints its recorded output
+        shell: bash
+        run: python scripts/check_examples.py --suffix .php -- php
       - name: CLI smoke test
         run: |
           echo '{"items":[{"id":"box","quantity":8,"dimensions":{"length":"50","width":"50","height":"50"}}],
@@ -49,6 +54,9 @@ jobs:
   # generated tree instead. Until 0.1.3 that tree was a release download with no Packagist
   # name, so nothing below 8.2 could install the package at all -- the floor lived in
   # metadata and in no pipeline.
+  #
+  # The examples are not run here: they teach the 8.2 API (named arguments, enum `->value`),
+  # which none of these runtimes can execute against either tree.
   legacy:
     runs-on: ubuntu-latest
     strategy:
