@@ -1,0 +1,38 @@
+status      feasible
+score       [0,1337,1,743600,560000]  <- lexicographic, exact integers, cheapest first
+solver      extreme_points:seeded_2
+containers  ["box-m"]
+placed      8
+unplaced    []
+currency    EUR  <- the request's own, echoed; it never changes the score
+
+one placement, in full:
+{
+    "placement_id": "[\"box-m#1\",0,0,0,\"mug\",\"LWH\"]",
+    "item_id": "mug#2",
+    "item_type": "mug",
+    "position": {
+        "x": {
+            "ticks": 0,
+            "value": "0",
+            "unit": "mm"
+        },
+        "y": {
+            "ticks": 0,
+            "value": "0",
+            "unit": "mm"
+   ...
+
+alternatives: 1
+   score [0,1337,1,743600,560000]  first two placements [["mug#2","0"],["book#4","100"]]
+
+misspelled field: feasible -- accepted; the misspelling is invisible to the parser,
+                  so `keep_upright` was never applied to the mug
+unknown objective: invalid_request: /configuration/objective: must be one of ["default","lowest_cost","shipping_cost","
+rate card in USD: invalid_request: /containers/0/rate_table/currency: must equal the request currency "EUR"
+signed rotation on a box: invalid_request: /items/0/allowed_rotations/1: a signed rotation code requires shape_type convex_hull
+two wedges in one crate: feasible, orientations ["LWH","-L-W+H"]
+fields this engine refuses by name: none
+  sending one anyway: unsupported_feature: the PHP engine does not yet implement container.pallet_overhang_limit+axles; th
+
+the CLI takes exactly the document above:  echo '...' | php bin/packvium

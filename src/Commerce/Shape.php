@@ -38,9 +38,44 @@ final class Shape
     public static function integer(mixed $value, string $path): int
     {
         // A JSON boolean where an exact integer belongs is a caller mistake, not a 0 or 1.
-        // Past 2^53 - 1 JavaScript has already rounded the JSON number.
-        if (!is_int($value) || is_bool($value) || abs($value) > CanonicalJson::MAX_EXACT_MAGNITUDE) { self::fail($path, 'expected an exact integer'); }
+        // A whole number written as a float (2.0) is that integer, because JavaScript cannot
+        // tell 2.0 from 2 once the JSON is parsed. Past 2^53 - 1 JavaScript has already
+        // rounded the JSON number. The magnitude is checked before the cast, which is
+        // undefined for a float outside the integer range.
+        if (is_float($value) && floor($value) === $value && abs($value) <= CanonicalJson::MAX_EXACT_MAGNITUDE) { $value = (int)$value; }
+        if (!is_int($value) || abs($value) > CanonicalJson::MAX_EXACT_MAGNITUDE) { self::fail($path, 'expected an exact integer'); }
         return $value;
+    }
+
+    /**
+     * A predicate value or context entry with every number in it held to integer().
+     * Strings, booleans and null pass through; lists and objects are walked, an object's
+     * keys in code-point order so the first refusal is the same one in every engine.
+     */
+    public static function exactValue(mixed $value, string $path): mixed
+    {
+        if (is_int($value) || is_float($value)) { return self::integer($value, $path); }
+        if (!is_array($value)) { return $value; }
+        if (!array_is_list($value)) { return self::exactMap($value, $path); }
+        $walked = [];
+        foreach ($value as $index => $entry) { $walked[] = self::exactValue($entry, "{$path}[{$index}]"); }
+        return $walked;
+    }
+
+    /**
+     * exactValue() over an object's entries, in code-point key order. Each entry is
+     * replaced in place, so the object keeps its own key order and never becomes a list.
+     *
+     * @param  array<array-key,mixed> $value
+     * @return array<array-key,mixed>
+     */
+    public static function exactMap(array $value, string $path): array
+    {
+        $keys = array_map(strval(...), array_keys($value));
+        sort($keys, SORT_STRING);
+        $walked = $value;
+        foreach ($keys as $key) { $walked[$key] = self::exactValue($value[$key], "{$path}[{$key}]"); }
+        return $walked;
     }
 
     public static function text(mixed $value, string $path): string

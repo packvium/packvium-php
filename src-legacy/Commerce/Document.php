@@ -107,12 +107,13 @@ final class Document
             // so the first error never depends on the order a language iterates the mapping in.
             $zoneKeys = array_map('strval', array_keys($zones));
             usort($zoneKeys, 'strcmp');
+            $parsed = [];
             foreach ($zoneKeys as $zone) {
-                Shape::integer($zones[$zone], "{$path}.cost_per_dimensional_kg_minor[{$zone}]");
+                $parsed[$zone] = Shape::integer($zones[$zone], "{$path}.cost_per_dimensional_kg_minor[{$zone}]");
             }
             // Insertion order is kept for the tariff itself.
-            foreach ($zones as $zone => $cost) {
-                $costs[(string)$zone] = $cost;
+            foreach (array_keys($zones) as $zone) {
+                $costs[(string)$zone] = $parsed[(string)$zone];
             }
             Shape::model($path, static function () use ($registry, $carrierId, $serviceId, $fields, $path, $costs) {
                 return $registry->publish(
@@ -210,7 +211,7 @@ final class Document
                     Shape::enumCase(PolicyScope::class, $fields['scope'], "{$entryPath}.scope"),
                     Shape::text($fields['field'], "{$entryPath}.field"),
                     Shape::enumCase(PolicyOperator::class, $fields['operator'], "{$entryPath}.operator"),
-                    $fields['value'] ?? null,
+                    Shape::exactValue($fields['value'] ?? null, "{$entryPath}.value"),
                 );
             });
         }

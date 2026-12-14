@@ -135,22 +135,25 @@ if ($result->unpacked !== []) {
 // solver satisfies the rule by opening another container, which costs money and is the
 // answer you actually wanted to see coming. So both numbers are printed.
 
-$compare = static function (string $rule, array $without, array $withRule, array $containers): void {
-    printf("\n%s\n", $rule);
-    foreach ([['without the rule', $without], ['with the rule   ', $withRule]] as [$label, $variant]) {
-        $outcome = (new Packer(PackingConfig::balanced(timeLimitMs: SAFETY_FUSE_MS)))->pack($variant, $containers);
-        $placed = 0;
-        foreach ($outcome->containers as $packed) {
-            $placed += count($packed->placements);
-        }
-        printf(
-            "  %s: %d container(s), %d placed, %d refused\n",
-            $label, count($outcome->containers), $placed, count($outcome->unpacked),
-        );
-        foreach ($outcome->unpacked as $unpacked) {
-            printf("      %s\n", Explain::unpackedItem($unpacked));
-        }
+$tally = static function (string $label, array $items, array $containers): void {
+    $outcome = (new Packer(PackingConfig::balanced(timeLimitMs: SAFETY_FUSE_MS)))->pack($items, $containers);
+    $placed = 0;
+    foreach ($outcome->containers as $packed) {
+        $placed += count($packed->placements);
     }
+    printf(
+        "  %s: %d container(s), %d placed, %d refused\n",
+        $label, count($outcome->containers), $placed, count($outcome->unpacked),
+    );
+    foreach ($outcome->unpacked as $unpacked) {
+        printf("      %s\n", Explain::unpackedItem($unpacked));
+    }
+};
+
+$compare = static function (string $rule, array $without, array $withRule, array $containers) use ($tally): void {
+    printf("\n%s\n", $rule);
+    $tally('without the rule', $without, $containers);
+    $tally('with the rule   ', $withRule, $containers);
 };
 
 $shelf = [Container::create('shelf', Dimensions::mm('800', '400', '500'), maxPayload: '40 kg')];
@@ -212,3 +215,33 @@ $compare('group -- one member cannot be placed, so none of them is', $loose, $gr
 
 // Every reason code above is a fact about the request, not a solver failure -- which is
 // why `Explain::unpackedItem` can turn it into a sentence a customer is allowed to read.
+
+// ------------------------------------------------------------- rules on how a stack rests
+//
+// Two more rules, each shown the same way. The first is on the item, so the items change;
+// the second is on the container, so the container changes and the items do not.
+
+// `groundContactRule` says how many items an item above the floor may stand on. The
+// default checks nothing. `'single'` means exactly one supporter, for a load that must
+// not bridge a gap between two others. The plank below is the bay's full length, so
+// on top of the two plinths it always spans both, and the rule sends it to a bay of its
+// own.
+$bay = [Container::create('bay', Dimensions::mm('800', '400', '400'), maxPayload: '100 kg')];
+$plinths = Item::create('plinth', Dimensions::mm('400', '400', '300'), '5 kg', quantity: 2, allowedRotations: $anyOrientation, mustBeOnFloor: true);
+$plank = Dimensions::mm('800', '400', '50');
+$compare(
+    'groundContactRule -- a plank that can only lie across two plinths, told to rest on one',
+    [$plinths, Item::create('plank', $plank, '3 kg', allowedRotations: $anyOrientation)],
+    [$plinths, Item::create('plank', $plank, '3 kg', allowedRotations: $anyOrientation, groundContactRule: 'single')],
+    $bay,
+);
+
+// `maxStackDensity` is a floor-loading limit on the container: weight per square metre of
+// base area. It is checked at every level of a stack, not only on the floor. One 100 kg
+// crate on its 0.16 m2 base loads 625 kg/m2; two stacked load 1250 kg/m2 at the bottom,
+// so a 1000 kg/m2 limit allows no stacking and the second pallet is its price.
+$crates = [Item::create('crate', Dimensions::mm('400', '400', '300'), '100 kg', quantity: 4, allowedRotations: $anyOrientation)];
+$pallet = Dimensions::mm('800', '400', '600');
+printf("\n%s\n", 'maxStackDensity -- four crates stack two high; 1000 kg/m2 allows one high');
+$tally('without the rule', $crates, [Container::create('pallet', $pallet, maxPayload: '1000 kg')]);
+$tally('with the rule   ', $crates, [Container::create('pallet', $pallet, maxPayload: '1000 kg', maxStackDensity: '1000 kg')]);

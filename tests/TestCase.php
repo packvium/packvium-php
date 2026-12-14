@@ -214,6 +214,29 @@ abstract class TestCase
         throw new RuntimeException($message !== '' ? $message : "Expected {$expected}, nothing was thrown");
     }
 
+    /**
+     * Asserts that $callable throws $expected with a message containing $fragment -- pytest's
+     * `raises(..., match=)` for the plain-text fragments the reference tests match on.
+     *
+     * @param class-string<Throwable> $expected
+     */
+    protected static function assertThrowsMatching(string $expected, string $fragment, callable $callable): void
+    {
+        self::$assertions++;
+        try {
+            $callable();
+        } catch (Throwable $error) {
+            if (!$error instanceof $expected) {
+                throw new RuntimeException(self::describe('', $expected, $error::class . ': ' . $error->getMessage()));
+            }
+            if (!str_contains($error->getMessage(), $fragment)) {
+                throw new RuntimeException(self::describe('message', $fragment, $error->getMessage()));
+            }
+            return;
+        }
+        throw new RuntimeException("Expected {$expected}, nothing was thrown");
+    }
+
     // --------------------------------------------------------------------- helpers
 
     private static function describe(string $message, mixed $expected, mixed $actual): string

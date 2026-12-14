@@ -1,0 +1,56 @@
+
+==============================================================================
+1. No rule: the drum goes on the glass
+==============================================================================
+  column#1, floor up: glass / drum
+  status: optimal
+
+==============================================================================
+2. Glass carries only glass or cartons
+==============================================================================
+  column#1, floor up: glass
+  column#2, floor up: drum
+  status: feasible
+
+  The drum may not rest on the glass, and the glass must keep the floor, so the
+  only legal place for the drum is the floor of a second column. Nothing was
+  refused: the rule cost a column, which is the answer to watch for.
+
+==============================================================================
+3. The old plan, checked against the new rule
+==============================================================================
+  stacking_group_incompatible: drum#1 rests on glass#1
+
+==============================================================================
+4. Per contact, not down the column
+==============================================================================
+  column#1, floor up: glass / carton / drum
+  status: optimal
+
+  The carton rests on the glass, which accepts cartons. The drum rests on the
+  carton, which lists no classes and so accepts anything. The glass list says
+  nothing about the drum two levels up; the weight of the whole column is what
+  `max_top_load` is for.
+
+==============================================================================
+5. A forgotten class fails closed
+==============================================================================
+  column#1, floor up: sack
+  column#2, floor up: glass
+  status: feasible
+
+  The sack has no `stacking_group`, so it is in no list and the glass refuses it.
+  A catalogue that forgets to classify a product gets an extra column, never a
+  sack on the glass.
+
+==============================================================================
+6. One column only: what the refusal says
+==============================================================================
+  column#1, floor up: glass
+  not packed: drum#1 (container_inventory_exhausted, inferred)
+  status: best_found
+
+  The drum is left behind, and the reason names the exhausted inventory, not the
+  stacking rule. Whether the rule leaves an item out depends on what else was
+  packed, so the engine reports an inference about this search, not a proof about
+  the request. Offer a second column and the drum ships, as in section 2.

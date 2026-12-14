@@ -2,6 +2,8 @@
 declare(strict_types=1);
 namespace Packvium\Tests;
 
+use Packvium\Commerce\CommerceInputException;
+
 use function Packvium\Commerce\evaluatePolicy;
 
 final class CommercePolicyValuesTest extends TestCase
@@ -31,6 +33,41 @@ final class CommercePolicyValuesTest extends TestCase
     {
         foreach (['equals', 'not_equals', 'in', 'not_in'] as $operator) {
             self::assertSame(null, self::decision($operator, ['a' => 1], [])['citation']);
+        }
+    }
+
+    public static function testANumberThatIsNotAnExactIntegerIsRefusedAtItsPath(): void
+    {
+        $value = 'document.policy_rules[0].versions[0].predicates[0].value';
+        foreach ([
+            [2.5, ['x' => 1], $value],
+            [[1, 2.5], ['x' => 1], "{$value}[1]"],
+            [['b' => 0.5, 'a' => [1.5]], ['x' => 1], "{$value}[a][0]"],
+            [2 ** 53, ['x' => 1], $value],
+            [1, ['x' => 2.5], 'request.context[x]'],
+            [1, ['x' => ['y' => [0, 0.1]]], 'request.context[x][y][1]'],
+            [1, ['x' => 9.1e15], 'request.context[x]'],
+            [1, ['x' => INF], 'request.context[x]'],
+        ] as [$predicateValue, $context, $path]) {
+            try {
+                self::decision('equals', $predicateValue, $context);
+                self::assertTrue(false, "{$path} must be refused");
+            } catch (CommerceInputException $error) {
+                self::assertSame("{$path}: expected an exact integer", $error->getMessage());
+            }
+        }
+    }
+
+    public static function testAWholeFloatIsTheIntegerItSpells(): void
+    {
+        foreach ([
+            ['equals', 2.0, 2],
+            ['equals', 2, 2.0],
+            ['in', [1, 2.0], 2],
+            ['equals', ['a' => [2.0]], ['a' => [2]]],
+            ['equals', ['1' => 2.0, '0' => 1], ['1' => 2, '0' => 1]],
+        ] as [$operator, $value, $actual]) {
+            self::assertFalse(self::decision($operator, $value, ['x' => $actual])['allowed']);
         }
     }
 

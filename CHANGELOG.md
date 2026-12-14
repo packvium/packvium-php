@@ -4,6 +4,41 @@ What changed in `packvium/packvium` on Packagist, release by release. The format
 [Keep a Changelog](https://keepachangelog.com/1.1.0/) and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.13.0]
+
+Fractional numbers refused in commerce, a safer `quality` plan beam, and a shipped guide.
+
+### Added
+
+- **`docs/GUIDE.md`, `docs/UPGRADING.md` and `docs/ERRORS.md` ship in the package.**
+- **`stacking_groups`, `policy` and `rebalancing` examples,** and `objectives` now shows
+  `maximum_volume`.
+- **`Commerce\Shape::exactValue()` and `exactMap()`** walk a predicate value or a context and
+  refuse a number that is not an exact integer.
+- **The intelligence API:** `Packvium\Simulation`, `Packvium\Recommendations`,
+  `Packvium\Outcomes`, `Packvium\Holdout`, `Packvium\Pareto` and
+  `Packvium\Revisions\RevisionOutcomes`, with the messages of every other language, and an
+  `intelligence` example.
+
+### Changed
+
+- **A number with a fractional part, or one past 2^53 − 1, in a policy predicate `value` or in
+  `request.context`** is refused with `expected an exact integer` at its path. 1.12 accepted a
+  float and `Predicate::equals` never matched it, so a `reject` rule on `2.5` did not apply.
+- **`Shape::integer()` reads a whole float such as `2.0` as that integer,** and zone prices are
+  computed from the parsed integer.
+- **An execution plan refuses a coordinate or score entry that is not an exact integer**
+  with `ExecutionPlanException`. 1.12 read `12.7` and `"12"` as integers.
+- **Building an execution plan from a malformed result names what is wrong:** a missing `position`, axis, `ticks`, `item_type` or `orientation` by its path (such
+  as `'position.y'`), and a `score` that is not a list as `score must be a list of exact
+  integers`.
+
+### Fixed
+
+- **The `quality` plan beam joined ids with `|`,** so an id containing `|` could drop a plan as
+  if it were dominated. Its ties now break on the remaining container IDs and then the packed
+  container IDs.
+
 ## [1.12.0]
 
 The money ceiling covers sums, the measure grammar is finished, and the array path checks its
