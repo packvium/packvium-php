@@ -40,6 +40,13 @@ final class RequestObjectsTest extends TestCase
         $cases = [
             'quantity past 2^53 - 1' => [self::packed([self::cube(quantity: self::TOO_LARGE)]),
                 static function (array &$r): void { $r['items'][0]['quantity'] = self::TOO_LARGE; }],
+            'units past the ceiling in all' => [self::packed([self::cube(quantity: 600_000),
+                Item::create('second', Dimensions::mm(100, 100, 100), quantity: 400_001)]),
+                static function (array &$r): void {
+                    $r['items'][0]['quantity'] = 600_000;
+                    $r['items'][] = ['id' => 'second', 'quantity' => 400_001,
+                        'dimensions' => ['length' => '100', 'width' => '100', 'height' => '100']];
+                }],
             'repeated item id' => [self::packed([self::cube(), self::cube()]),
                 static function (array &$r): void { $r['items'][] = $r['items'][0]; }],
             'repeated container id' => [self::packed(null, [self::box(), self::box()]),

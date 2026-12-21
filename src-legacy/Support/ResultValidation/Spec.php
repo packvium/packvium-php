@@ -53,19 +53,19 @@ final class Spec
             $spec = new ItemSpec();
             $spec->id = Json::text($id, 'an item id');
             $spec->dimensions = Units::dimensions(Json::at($raw, 'dimensions'), $unit);
-            $spec->weight = Units::toTicks(Json::get($raw, 'weight', 0), 'g', Units::WEIGHT);
-            $spec->quantity = Json::get($raw, 'quantity', 1);
+            $spec->weight = Units::toTicks(Json::field($raw, 'weight', 0), 'g', Units::WEIGHT);
+            $spec->quantity = Json::field($raw, 'quantity', 1);
             $spec->allowedRotations = $rotations;
             $spec->stackable = $stackable;
             $spec->mustBeOnFloor = $mustBeOnFloor;
             $spec->maxTopLoad = self::measured($raw, 'max_top_load', 'g', Units::WEIGHT);
-            $spec->minimumSupportRatio = Units::ratioOf(Json::get($raw, 'minimum_support_ratio', 0));
-            $spec->tags = self::tagSet(Json::get($raw, 'tags', []), 'tags');
-            $spec->eligibleContainerTags = self::tagSet(Json::get($raw, 'eligible_container_tags', []), 'eligible_container_tags');
+            $spec->minimumSupportRatio = Units::ratioOf(Json::field($raw, 'minimum_support_ratio', 0));
+            $spec->tags = self::tagSet(Json::field($raw, 'tags', []), 'tags');
+            $spec->eligibleContainerTags = self::tagSet(Json::field($raw, 'eligible_container_tags', []), 'eligible_container_tags');
             $spec->maxStackedItems = Json::optionalInt(Json::get($raw, 'max_stacked_items'), 'max_stacked_items');
             $spec->groundContactRule = Json::get($raw, 'ground_contact_rule');
             $spec->nestingHeight = self::measured($raw, 'nesting_height', $unit, Units::LENGTH);
-            $spec->incompatibleTags = self::tagSet(Json::get($raw, 'incompatible_tags', []), 'incompatible_tags');
+            $spec->incompatibleTags = self::tagSet(Json::field($raw, 'incompatible_tags', []), 'incompatible_tags');
             $spec->stopIndex = Json::optionalInt(Json::get($raw, 'stop_index'), 'stop_index');
             $spec->value = Json::get($raw, 'value');
             $spec->shapeType = Json::get($raw, 'shape_type', 'rigid_cuboid');
@@ -100,15 +100,15 @@ final class Spec
             $spec->accessDirections = self::accessDirections($raw);
             $outer = Json::get($raw, 'outer_dimensions');
             $spec->outer = $outer === null ? null : Units::dimensions($outer, $unit);
-            $spec->costMinor = Json::int(Json::get($raw, 'cost_minor', 0), 'cost_minor');
+            $spec->costMinor = Json::int(Json::field($raw, 'cost_minor', 0), 'cost_minor');
             $spec->maxPayload = self::measured($raw, 'max_payload', 'g', Units::WEIGHT);
             $spec->maxItems = Json::optionalInt(Json::get($raw, 'max_items'), 'max_items');
             $spec->quantity = Json::optionalInt(Json::get($raw, 'quantity'), 'quantity');
             $spec->obstacles = self::obstacles($raw, $unit);
-            $spec->tags = self::tagSet(Json::get($raw, 'tags', []), 'tags');
+            $spec->tags = self::tagSet(Json::field($raw, 'tags', []), 'tags');
             $spec->tagLimits = self::tagLimits($raw);
-            $spec->voidFillReserveRatio = Units::ratioOf(Json::get($raw, 'void_fill_reserve_ratio', 0));
-            $spec->tareWeight = Units::toTicks(Json::get($raw, 'tare_weight', 0), 'g', Units::WEIGHT);
+            $spec->voidFillReserveRatio = Units::ratioOf(Json::field($raw, 'void_fill_reserve_ratio', 0));
+            $spec->tareWeight = Units::toTicks(Json::field($raw, 'tare_weight', 0), 'g', Units::WEIGHT);
             $spec->axles = self::axles($raw, $unit);
             $spec->maxStackDensity = self::measured($raw, 'max_stack_density', 'g', Units::WEIGHT);
             $spec->rateTable = Json::get($raw, 'rate_table');
@@ -190,7 +190,7 @@ final class Spec
     /** @param mixed $raw @return list<string> */
     private static function accessDirections($raw): array
     {
-        $declared = Json::items(Json::get($raw, 'access_directions', []), 'access_directions');
+        $declared = Json::items(Json::field($raw, 'access_directions', []), 'access_directions');
         foreach ($declared as $direction) {
             Json::hashKey($direction);
         }
@@ -208,8 +208,8 @@ final class Spec
     private static function obstacles($raw, string $unit): array
     {
         $boxes = [];
-        foreach (Json::items(Json::get($raw, 'obstacles', []), 'obstacles') as $obstacle) {
-            $additional = Json::items(Json::get($obstacle, 'additional_boxes', []), 'additional_boxes');
+        foreach (Json::items(Json::field($raw, 'obstacles', []), 'obstacles') as $obstacle) {
+            $additional = Json::items(Json::field($obstacle, 'additional_boxes', []), 'additional_boxes');
             foreach (\array_merge([$obstacle], $additional) as $component) {
                 $origin = Json::get($component, 'origin', []);
                 [$length, $width, $height] = Units::dimensions(Json::at($component, 'dimensions'), $unit);
@@ -229,8 +229,10 @@ final class Spec
     /** `{str(tag): int(limit)}`, sorted by tag as the reference iterates it. @param mixed $raw @return list<array{0:string,1:int|string}> */
     private static function tagLimits($raw): array
     {
-        $declared = Json::get($raw, 'tag_limits', []);
-        if (!Json::isDict($declared)) {
+        $declared = Json::field($raw, 'tag_limits', []);
+        // `RequestJson::decode` keeps tag_limits keyed "0" to "n-1" an object, which an array
+        // would turn into a list; iterated as it stands, it is the object it was written as.
+        if (!$declared instanceof \stdClass && !Json::isDict($declared)) {
             throw MalformedResult::shape('tag_limits must be an object');
         }
         $limits = [];

@@ -4,6 +4,26 @@ What changed in `packvium/packvium` on Packagist, release by release. The format
 [Keep a Changelog](https://keepachangelog.com/1.1.0/) and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.14.0]
+
+Numeric guards, one reading of every request, and cheaper `lowest_cost` answers.
+
+### Changed
+
+- **Refused before any solve:** a seed outside plus or minus 2^53 − 1, more than 1,000,000
+  units in all, and a billing objective whose boxes could bill past 2^63 − 1 ticks.
+  `docs/UPGRADING.md` says what to send instead.
+- **The JSON entry point refuses a list written as an object keyed `"0"`, `"1"`,** and
+  `Validation\validate()` does too when the request was decoded with `RequestJson`.
+- **`lowest_cost` keeps the cheaper of two greedy plans,** so two cheap boxes can replace one
+  dear one.
+- **`validate` reports `policy_rule_broken`** for a result that breaks the request's policy.
+
+### Fixed
+
+- A fixed coordinate past 2^53 − 1 is `outside_container`, and the outcome ledger compares
+  numbers by exact value: `1` and `1.0` are one event, `PHP_INT_MAX` is below `2.0 ** 63`.
+
 ## [1.13.0]
 
 Fractional numbers refused in commerce, a safer `quality` plan beam, and a shipped guide.

@@ -37,7 +37,7 @@ final class RequestObjects
         'exact_item_limit' => 'exactItemLimit', 'multi_start_orders' => 'multiStartOrders',
         'max_candidates_per_item' => 'maxCandidatesPerItem', 'max_candidate_points' => 'maxCandidatePoints',
         'container_plan_beam_width' => 'containerPlanBeamWidth', 'container_plan_node_limit' => 'containerPlanNodeLimit',
-        'dimensional_weight_divisor' => 'dimensionalWeightDivisor',
+        'dimensional_weight_divisor' => 'dimensionalWeightDivisor', 'seed' => 'seed',
     ];
     /** JSON name => `EffortBudget` property, for each of `RequestRules::EFFORT_LIMITS`. */
     private const EFFORT_PROPERTIES = [
@@ -86,6 +86,10 @@ final class RequestObjects
             }, $items)),
             \array_map([self::class, 'containerMoney'], $containers),
         );
+        RequestRules::totalItemUnits(\array_map(static function (Item $item): int {
+            return $item->quantity;
+        }, $items));
+        self::billedWeight($items, $containers, $config);
         $hullTypes = \array_values(\array_map(static function (Item $item): string {
             return $item->id;
         },
@@ -95,6 +99,40 @@ final class RequestObjects
         foreach ($fixedPlacements as $index => $placement) {
             self::fixedPlacement($placement, "fixed_placements[{$index}]", "/fixed_placements/{$index}", $hullTypes);
         }
+    }
+
+    /**
+     * @param list<Item> $items
+     * @param list<Container> $containers
+     */
+    private static function billedWeight(array $items, array $containers, PackingConfig $config): void
+    {
+        $divisor = $config->dimensionalWeightDivisor;
+        if ($divisor === null || !\in_array($config->objective, RequestRules::BILLING_OBJECTIVES, true)) {
+            return;
+        }
+        $itemWeight = '0';
+        foreach ($items as $item) {
+            $itemWeight = BigInt::add($itemWeight, BigInt::multiply($item->weight->ticks, $item->quantity));
+        }
+        $stock = [];
+        foreach ($containers as $container) {
+            $limit = $container->palletOverhangLimit;
+            $outer = $container->outerDimensions;
+            $box = RequestRules::billableBox(self::sides($container->innerDimensions),
+                $outer === null ? null : self::sides($outer),
+                $limit === null ? [0, 0] : [$limit->length->ticks, $limit->width->ticks]);
+            $stock[] = [$container->quantity, BigInt::add(
+                RequestRules::dimensionalWeightTicks($box, $divisor, $config->dimensionalWeightLengthUnit,
+                    $config->dimensionalWeightWeightUnit),
+                (string) $container->tareWeight->ticks,
+            )];
+        }
+        RequestRules::totalBilledWeight(
+            \array_sum(\array_map(static function (Item $item): int {
+                return $item->quantity;
+            }, $items)), $itemWeight, $stock,
+            $config->maxContainers);
     }
 
     /** @return array{0:?int,1:string,2:string} */
@@ -203,6 +241,9 @@ final class RequestObjects
         foreach (self::codePointOrder($item->acceptsStackingGroups) as $index => $name) {
             RequestRules::stackingGroupName($name, "{$where}/accepts_stacking_groups/{$index}");
         }
+        self::tagSet($item->tags, "{$where}/tags");
+        self::tagSet($item->incompatibleTags, "{$where}/incompatible_tags");
+        self::tagSet($item->eligibleContainerTags, "{$where}/eligible_container_tags");
     }
 
     private static function container(Container $container, string $where, ?string $currency): void
@@ -216,6 +257,7 @@ final class RequestObjects
         RequestRules::integer($container->costMinor, "{$where}/cost_minor", 0);
         RequestRules::ratio($container->voidFillReserveRatio, "{$where}/void_fill_reserve_ratio", 1);
         self::tagLimits($container->tagLimits, "{$where}/tag_limits");
+        self::tagSet($container->tags, "{$where}/tags");
         if ($container->rateTable !== null) {
             self::rateTable($container->rateTable, "{$where}/rate_table", $currency);
         }
@@ -329,6 +371,21 @@ final class RequestObjects
      * @param list<mixed> $values
      * @return list<mixed>
      */
+    /**
+     * Each tag a string, as the JSON rule holds a tag list (F-2); walked in code-point order,
+     * since the object keeps a set. O(t log t) for t tags.
+     *
+     * @param array<array-key,mixed> $tags
+     */
+    private static function tagSet(array $tags, string $field): void
+    {
+        foreach (self::codePointOrder($tags) as $index => $tag) {
+            if (!\is_string($tag)) {
+                throw new InvalidRequestException('wrong_type', "{$field}/{$index}", 'must be a string');
+            }
+        }
+    }
+
     private static function codePointOrder(array $values): array
     {
         \usort($values, static function ($left, $right): int {

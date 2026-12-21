@@ -59,6 +59,41 @@ final class JsonValue
         return (int) $value;
     }
 
+    /**
+     * The order of two numbers by their exact mathematical value: `-1`, `0` or `1`. PHP compares
+     * an `int` with a `float` by converting the `int`, which rounds past 2^53, so `2^53 + 1` would
+     * tie `2.0 ** 53` and `PHP_INT_MAX` would tie `2.0 ** 63`. Two numbers of one type compare
+     * natively; a mixed pair is decided by the float's range and its floor. Neither
+     * argument may be `NaN`. O(1).
+     *
+     * @param int|float $a
+     * @param int|float $b
+     */
+    public static function compareNumbers($a, $b): int
+    {
+        if (\is_int($a) === \is_int($b)) {
+            return $a <=> $b;
+        }
+        return \is_int($a) ? self::compareIntToFloat($a, $b) : -self::compareIntToFloat($b, $a);
+    }
+
+    private static function compareIntToFloat(int $integer, float $float): int
+    {
+        // 2^63 is exactly representable, and every int is below it and not below -2^63.
+        if ($float >= 9.2233720368547758E18) {
+            return -1;
+        }
+        if ($float < -9.2233720368547758E18) {
+            return 1;
+        }
+        $floor = \floor($float);
+        $order = $integer <=> (int) $floor;
+        if ($order !== 0) {
+            return $order;
+        }
+        return $float > $floor ? -1 : 0;
+    }
+
     /** @param mixed $value */
     public static function isObject($value): bool
     {

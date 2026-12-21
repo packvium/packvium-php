@@ -11,6 +11,9 @@ use Packvium\Support\PyFormat;
  */
 final readonly class OutcomeEvent
 {
+    /** @var array<string,mixed> admitted at construction, see `admitted()` */
+    public array $payload;
+
     /**
      * @param string              $eventType one of the `OutcomeEventType` constants
      * @param array<string,mixed> $payload
@@ -19,7 +22,7 @@ final readonly class OutcomeEvent
         public string $eventId,
         public string $decisionId,
         public string $eventType,
-        public array $payload,
+        array $payload,
         public int $recordedAt,
         public ?string $supersedes = null,
     ) {
@@ -28,6 +31,28 @@ final readonly class OutcomeEvent
         if ($recordedAt < 0) { throw new \InvalidArgumentException('recorded_at cannot be negative'); }
         if ($supersedes === $eventId) { throw new \InvalidArgumentException('an event cannot supersede itself'); }
         self::refuseUnsupportedFields($eventType, $payload);
+        $this->payload = self::admitted($payload);
+    }
+
+    /**
+     * The payload with every integral number within plus or minus 2^53 - 1 read as the integer it
+     * is, so `5` and `5.0` are one value and `-0.0` is `0` (D-6, the admission commerce
+     * and revisions use). A number past that range is kept as it was given, an `int` as an `int`
+     * and a float as a float, and two numbers are one value when their exact values are equal
+     * (`equals()`), so an event stored at 1.13.0 with a real score reloads unchanged and nothing
+     * is rounded, clamped or refused for its size (the owner's decision of 2026-12-19).
+     * O(fields).
+     *
+     * @param array<array-key,mixed> $payload
+     * @return array<string,mixed>
+     */
+    private static function admitted(array $payload): array
+    {
+        $admitted = [];
+        foreach ($payload as $name => $value) {
+            $admitted[(string) $name] = JsonValue::integer($value) ?? $value;
+        }
+        return $admitted;
     }
 
     /**
@@ -41,7 +66,30 @@ final readonly class OutcomeEvent
             && $this->eventType === $other->eventType
             && $this->recordedAt === $other->recordedAt
             && $this->supersedes === $other->supersedes
-            && self::normalised($this->payload) === self::normalised($other->payload);
+            && self::sameValue(self::normalised($this->payload), self::normalised($other->payload));
+    }
+
+    /**
+     * Strict equality, except that two numbers are equal when their exact values are, so `2^60`
+     * as an `int` equals `2.0 ** 60` and `PHP_INT_MAX` does not equal `2.0 ** 63`.
+     */
+    private static function sameValue(mixed $left, mixed $right): bool
+    {
+        if ((\is_int($left) || \is_float($left)) && (\is_int($right) || \is_float($right))) {
+            return !\is_nan((float) $left) && !\is_nan((float) $right) && JsonValue::compareNumbers($left, $right) === 0;
+        }
+        if (!\is_array($left) || !\is_array($right)) {
+            return $left === $right;
+        }
+        if (\array_keys($left) !== \array_keys($right)) {
+            return false;
+        }
+        foreach ($left as $key => $value) {
+            if (!self::sameValue($value, $right[$key])) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** @param array<array-key,mixed> $payload */

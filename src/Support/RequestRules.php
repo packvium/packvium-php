@@ -40,6 +40,8 @@ final class RequestRules
         'time_limit_ms' => 1, 'alternatives' => 1, 'max_containers' => 1, 'exact_item_limit' => 1,
         'multi_start_orders' => 1, 'max_candidates_per_item' => 1, 'max_candidate_points' => 16,
         'container_plan_beam_width' => 1, 'container_plan_node_limit' => 1, 'dimensional_weight_divisor' => 1,
+        // D-5: a seed is any exact integer, so its floor is the range's own.
+        'seed' => -CanonicalJson::MAX_EXACT_MAGNITUDE,
     ];
     public const EFFORT_LIMITS = ['max_candidates_evaluated', 'max_placement_attempts', 'max_search_nodes', 'max_restarts'];
     /** Every key the request schema's `configuration` declares; it sets `additionalProperties: false`. */
@@ -52,6 +54,7 @@ final class RequestRules
     ];
     public const SIDES = ['length', 'width', 'height'];
     /** The item fields the request schema types `boolean`, in schema order. */
+    private const ITEM_TAG_LISTS = ['tags', 'incompatible_tags', 'eligible_container_tags'];
     private const ITEM_BOOLEANS = ['keep_upright', 'stackable', 'must_be_on_floor'];
     /** Container fields a flat bag refuses, in reporting order (docs/DEFORMABLE-CONTAINERS.md). */
     public const BAG_EXCLUSIONS = ['obstacles', 'axles', 'access_directions', 'max_stack_density',
@@ -69,6 +72,11 @@ final class RequestRules
      * 64-bit integer, which is how this engine and Rust add a container's payload (R19-01).
      */
     public const MAX_WEIGHT_TICKS = \PHP_INT_MAX;
+    /**
+     * Every engine solves one instance per unit and lists each unpacked one, so the request's
+     * units in all are capped where every engine can still answer (owner decision, 2026-12-16).
+     */
+    public const MAX_ITEM_UNITS = 1_000_000;
 
     /**
      * Refuse the request with its first violation, or return.
@@ -98,6 +106,137 @@ final class RequestRules
             $items,
         ), \array_map(static fn($container): int => self::weightOf($container, 'tare_weight'), $containers));
         self::totalMoney($items, $containers, $unit);
+        self::totalItemUnits(\array_map(static fn($item): int => (int) (JsonValue::get($item, 'quantity') ?? 1), $items));
+        self::totalBilled(JsonValue::get($request, 'configuration'), $items, $containers, $unit);
+    }
+
+    /** The objectives whose score bills a container at its dimensional weight. */
+    public const BILLING_OBJECTIVES = ['shipping_cost', 'lowest_landed_cost'];
+
+    /**
+     * The largest box a carrier can measure for one container, in ticks: per axis the larger of
+     * its declared outer size and its inner size, a pallet's footprint widened by twice its
+     * overhang limit. Shared with `RequestObjects`. O(1).
+     *
+     * @param array{0:int,1:int,2:int} $inner
+     * @param array{0:int,1:int,2:int}|null $outer
+     * @param array{0:int,1:int} $overhang
+     * @return array{0:string,1:string,2:string}
+     */
+    public static function billableBox(array $inner, ?array $outer, array $overhang): array
+    {
+        $frame = [
+            BigInt::add((string) $inner[0], BigInt::multiply(2, $overhang[0])),
+            BigInt::add((string) $inner[1], BigInt::multiply(2, $overhang[1])),
+            (string) $inner[2],
+        ];
+        if ($outer === null) {
+            return $frame;
+        }
+        $box = [];
+        foreach ($frame as $axis => $side) {
+            $box[] = BigInt::compare((string) $outer[$axis], $side) > 0 ? (string) $outer[$axis] : $side;
+        }
+        return $box;
+    }
+
+    /**
+     * A box's dimensional weight in ticks, rounded down as `Dimensions::dimensionalWeight` rounds.
+     *
+     * @param array{0:string,1:string,2:string} $box
+     */
+    public static function dimensionalWeightTicks(array $box, int $divisor, string $lengthUnit, string $weightUnit): string
+    {
+        $perLength = Length::multiplier($lengthUnit);
+        $numerator = BigInt::multiply(BigInt::multiply(BigInt::multiply($box[0], $box[1]), $box[2]), Weight::multiplier($weightUnit));
+        return BigInt::divide($numerator, BigInt::multiply(BigInt::multiply(BigInt::multiply($perLength, $perLength), $perLength), $divisor));
+    }
+
+    /**
+     * The most weight a billing score can sum, against `MAX_WEIGHT_TICKS`. Each container is
+     * `[quantity or null, its billable box's dimensional weight plus its tare]`; an opened
+     * container bills at most that or its tare plus what it carries, so every item's weight is
+     * added once. At most `$itemCount` containers open, and at most `$maxContainers` when the
+     * request sets one, the dearest types first, up to their quantity. Shared with
+     * `RequestObjects`. O(c log c) for c containers, O(1) extra space for the cap.
+     *
+     * @param list<array{0:?int,1:string}> $containers
+     */
+    public static function totalBilledWeight(int $itemCount, string $itemWeight, array $containers, ?int $maxContainers = null): void
+    {
+        \usort($containers, static fn(array $left, array $right): int => BigInt::compare($right[1], $left[1]));
+        $remaining = $maxContainers === null ? $itemCount : \min($itemCount, $maxContainers);
+        $total = $itemWeight;
+        foreach ($containers as [$quantity, $billed]) {
+            if ($remaining <= 0) {
+                break;
+            }
+            $opened = $quantity === null ? $remaining : \min($quantity, $remaining);
+            $total = BigInt::add($total, BigInt::multiply((string) $opened, $billed));
+            $remaining -= $opened;
+        }
+        if (BigInt::compare($total, self::MAX_WEIGHT_TICKS) > 0) {
+            throw self::refuse('above_maximum', '/containers', 'must bill at most ' . self::MAX_WEIGHT_TICKS
+                . ' weight ticks in all across the containers the items can open');
+        }
+    }
+
+    /**
+     * @param list<mixed> $items
+     * @param list<mixed> $containers
+     */
+    private static function totalBilled($configuration, array $items, array $containers, string $unit): void
+    {
+        $divisor = $configuration === null ? null : JsonValue::get($configuration, 'dimensional_weight_divisor');
+        $objective = $configuration === null ? null : JsonValue::get($configuration, 'objective');
+        if ($divisor === null || !\in_array($objective, self::BILLING_OBJECTIVES, true)) {
+            return;
+        }
+        $lengthUnit = JsonValue::get($configuration, 'dimensional_weight_length_unit') ?? 'in';
+        $weightUnit = JsonValue::get($configuration, 'dimensional_weight_weight_unit') ?? 'lb';
+        $itemCount = 0;
+        $itemWeight = '0';
+        foreach ($items as $item) {
+            $quantity = (int) (JsonValue::get($item, 'quantity') ?? 1);
+            $itemCount += $quantity;
+            $itemWeight = BigInt::add($itemWeight, BigInt::multiply(self::weightOf($item, 'weight'), $quantity));
+        }
+        $stock = [];
+        foreach ($containers as $container) {
+            $outer = JsonValue::get($container, 'outer_dimensions');
+            $limit = JsonValue::get($container, 'pallet_overhang_limit');
+            $overhang = $limit === null ? [0, 0] : [
+                MeasureReading::ticks(JsonValue::get($limit, 'length'), Length::class, $unit),
+                MeasureReading::ticks(JsonValue::get($limit, 'width'), Length::class, $unit),
+            ];
+            $box = self::billableBox(self::sideTicks(JsonValue::get($container, 'inner_dimensions'), $unit),
+                $outer === null ? null : self::sideTicks($outer, $unit), $overhang);
+            $quantity = JsonValue::get($container, 'quantity');
+            $stock[] = [$quantity === null ? null : (int) $quantity, BigInt::add(
+                self::dimensionalWeightTicks($box, (int) $divisor, $lengthUnit, $weightUnit),
+                (string) self::weightOf($container, 'tare_weight'),
+            )];
+        }
+        $cap = JsonValue::get($configuration, 'max_containers');
+        self::totalBilledWeight($itemCount, $itemWeight, $stock, $cap === null ? null : (int) $cap);
+    }
+
+    /**
+     * The items' quantities in all against `MAX_ITEM_UNITS`, checked before any solver makes one
+     * instance per unit. Stops at the first quantity that passes it, so the running total never
+     * leaves an `int`. Shared with `RequestObjects`. O(items).
+     *
+     * @param list<int> $quantities
+     */
+    public static function totalItemUnits(array $quantities): void
+    {
+        $total = 0;
+        foreach ($quantities as $quantity) {
+            $total += $quantity;
+            if ($total > self::MAX_ITEM_UNITS) {
+                throw self::refuse('above_maximum', '/items', 'must hold at most ' . self::MAX_ITEM_UNITS . ' units in all');
+            }
+        }
     }
 
     /**
@@ -310,6 +449,9 @@ final class RequestRules
         self::optionalOneOf($item, 'ground_contact_rule', $where, self::GROUND_CONTACT_RULES);
         self::optionalOneOf($item, 'shape_type', $where, self::SHAPE_TYPES);
         self::optionalHullVertexCount($item, $where);
+        foreach (self::ITEM_TAG_LISTS as $name) {
+            self::optionalTagList($item, $name, $where);
+        }
         foreach (self::ITEM_BOOLEANS as $name) {
             self::optionalBoolean($item, $name, $where);
         }
@@ -322,6 +464,24 @@ final class RequestRules
                 }
             }
             throw self::refuse('invalid_value', "{$where}/allowed_rotations", 'must allow at least one rotation after keep_upright');
+        }
+    }
+
+    /**
+     * A list of tags, each a string; an empty tag is a tag like any other. O(len(list)).
+     *
+     * @param stdClass|array<array-key,mixed> $owner
+     */
+    private static function optionalTagList($owner, string $name, string $where): void
+    {
+        $tags = JsonValue::get($owner, $name);
+        if ($tags === null) {
+            return;
+        }
+        foreach (self::listAt($tags, "{$where}/{$name}") as $index => $tag) {
+            if (!\is_string($tag)) {
+                throw self::refuse('wrong_type', "{$where}/{$name}/{$index}", 'must be a string');
+            }
         }
     }
 
@@ -473,6 +633,7 @@ final class RequestRules
         if ($tagLimits !== null) {
             self::tagLimits($tagLimits, "{$where}/tag_limits");
         }
+        self::optionalTagList($container, 'tags', $where);
         $rateTable = JsonValue::get($container, 'rate_table');
         if ($rateTable !== null) {
             RareRequestRules::rateTable(self::bridge(), $rateTable, "{$where}/rate_table", $currency);

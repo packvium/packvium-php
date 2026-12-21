@@ -28,11 +28,12 @@ final class Validator
                 throw MalformedResult::contract('result is missing ' . PyFormat::stringRepr($key));
             }
         }
+        ListShape::refuseObjects($request);
         $unit = Units::lengthUnit($request);
-        $configuration = Json::get($request, 'configuration', []);
+        $configuration = Json::field($request, 'configuration', []);
         $coordinatesRequired = Json::flag($configuration, 'require_placement_coordinates', true, 'configuration');
-        $clearance = Units::toTicks(Json::get($configuration, 'clearance', 0), $unit, Units::LENGTH);
-        $globalSupport = Units::ratioOf(Json::get($configuration, 'minimum_support_ratio', 0));
+        $clearance = Units::toTicks(Json::field($configuration, 'clearance', 0), $unit, Units::LENGTH);
+        $globalSupport = Units::ratioOf(Json::field($configuration, 'minimum_support_ratio', 0));
         $items = Spec::items($request, $unit);
         $containers = Spec::containers($request, $unit);
 
@@ -43,7 +44,7 @@ final class Validator
         Facts::checkAlgorithmMetrics($validated, $issues);
         Facts::checkEffortBudget($request, $validated, $issues);
         Facts::checkResultFacts($validated, $issues);
-        $context = new Context($items, $containers, $clearance, Accounting::containerTagRules($request));
+        $context = new Context($items, $containers, $clearance, PolicyRules::resolve($request));
         Accounting::checkAccounting($validated, $context, $issues);
         self::checkInfeasibleProof($validated, $issues);
 
@@ -114,6 +115,7 @@ final class Validator
                 $fabricated->set(Json::at($packed, 'id'), $spec);
             }
             ContainerCheck::check($packed, $spec, $context->items, $context->clearance, $globalSupport, $issues);
+            PolicyRuleCheck::check($packed, $spec, $context->items, $context->policyRules, $issues);
             ContainerCheck::checkAchievedExtent($packed, $spec, $context->clearance, $issues);
         }
         return $fabricated;

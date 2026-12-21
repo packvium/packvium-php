@@ -136,11 +136,13 @@ final class FixedPlacementShape
             }
         }
         self::requireOrientation(JsonValue::get($entry, 'orientation'), \in_array(JsonValue::get($entry, 'item_type'), $hullTypes, true), $where, "{$field}/orientation");
-        $instance = JsonValue::has($entry, 'container_instance') ? JsonValue::integer(JsonValue::get($entry, 'container_instance')) : 1;
+        // A null instance or position is the default, as for every optional field (docs/ERRORS.md).
+        $statedInstance = JsonValue::get($entry, 'container_instance');
+        $instance = $statedInstance === null ? 1 : JsonValue::integer($statedInstance);
         if ($instance === null || $instance < 1) {
             throw self::malformed("{$where}.container_instance counts from 1", "{$field}/container_instance");
         }
-        $position = JsonValue::has($entry, 'position') ? JsonValue::get($entry, 'position') : new stdClass();
+        $position = JsonValue::get($entry, 'position') ?? new stdClass();
         $position = $position === [] ? new stdClass() : $position;
         self::requirePoint($position, "{$where}.position", "{$field}/position",
             static function (string $message, string $at): Throwable {
@@ -152,7 +154,7 @@ final class FixedPlacementShape
             }
         }
         $ticks = \array_map(static function (string $axis) use ($position, $unit): int {
-            return JsonValue::has($position, $axis) ? MeasureReading::ticks(JsonValue::get($position, $axis), Length::class, $unit) : 0;
+            return JsonValue::has($position, $axis) ? MeasureReading::coordinateTicks(JsonValue::get($position, $axis), $unit) : 0;
         }, self::AXES);
         self::requirePlacementId(JsonValue::get($entry, 'placement_id'), JsonValue::get($entry, 'container_type') . "#{$instance}", new Point(...$ticks),
             JsonValue::get($entry, 'item_type'), JsonValue::get($entry, 'orientation'), $where, $field);
@@ -190,17 +192,18 @@ final class FixedPlacementShape
 
     /**
      * A coordinate is read in the request's length unit here, so a negative or unreadable one
-     * is refused as a malformed placement rather than surfacing later as a bare parse error.
+     * is refused as a malformed placement rather than surfacing later as a bare parse error. One
+     * too large for an integer is a measure, and admission finds it outside every container.
      *
      * @param mixed $value
      */
     private static function requireCoordinate($value, string $where, string $field, string $unit): void
     {
-        $verdict = MeasureReading::verdict($value, Length::class, $unit);
+        $verdict = MeasureReading::coordinateVerdict($value, $unit);
         if ($verdict === MeasureReading::NEGATIVE) {
             throw self::malformed("{$where} cannot be negative", $field);
         }
-        if ($verdict !== MeasureReading::READABLE) {
+        if ($verdict !== MeasureReading::READABLE && $verdict !== MeasureReading::TOO_LARGE) {
             throw self::malformed("{$where} is a measure", $field);
         }
     }
