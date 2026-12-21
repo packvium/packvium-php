@@ -20,10 +20,10 @@ final class ObjectiveCheck
      */
     public static function check($request, $result, Context $context, Ordered $fabricated, array &$issues): array
     {
-        $configuration = Json::get($request, 'configuration', []);
-        $selected = Json::get($configuration, 'objective', 'default');
+        $configuration = Json::field($request, 'configuration', []);
+        $selected = Json::field($configuration, 'objective', 'default');
         $reportedName = Json::get($result, 'objective');
-        if ((Json::has($configuration, 'objective') || $reportedName !== null) && !Json::equals($reportedName, $selected)) {
+        if ((Json::get($configuration, 'objective') !== null || $reportedName !== null) && !Json::equals($reportedName, $selected)) {
             $issues[] = new ResultIssue('objective_mismatch', 'reported ' . PyFormat::repr($reportedName) . ', requested ' . PyFormat::repr($selected));
         }
         $reported = \array_map(static function ($component) { return Json::pyInt($component, 'score'); }, Json::items(Json::at($result, 'score'), 'score'));
@@ -177,8 +177,8 @@ final class ObjectiveCheck
                 break;
             }
             if (Exact::compare($grams, $bound) <= 0) {
-                $base = Exact::max($prices[$index], $read(Json::get($table, 'minimum_charge_minor', 0), 'minimum_charge_minor'));
-                $permille = $read(Json::get($table, 'fuel_surcharge_permille', 0), 'fuel_surcharge_permille');
+                $base = Exact::max($prices[$index], $read(Json::field($table, 'minimum_charge_minor', 0), 'minimum_charge_minor'));
+                $permille = $read(Json::field($table, 'fuel_surcharge_permille', 0), 'fuel_surcharge_permille');
                 return Exact::add($base, Exact::ceilDiv(Exact::mul($base, $permille), 1000));
             }
         }
@@ -192,7 +192,7 @@ final class ObjectiveCheck
     /** @param mixed $request @param mixed $result @param list<ResultIssue> $issues */
     public static function checkSolverSelection($request, $result, array &$issues): void
     {
-        $selected = Json::get(Json::get($request, 'configuration', []), 'solvers', []);
+        $selected = Json::get(Json::field($request, 'configuration', []), 'solvers', []);
         if (!Json::truthy($selected)) {
             return;
         }
@@ -238,7 +238,7 @@ final class ObjectiveCheck
         foreach ($rawItems as $raw) {
             $group = Json::get($raw, 'group');
             if ($group !== null) {
-                $expected->set($group, Exact::add($expected->get($group, 0), Json::int(Json::get($raw, 'quantity', 1), 'quantity')));
+                $expected->set($group, Exact::add($expected->get($group, 0), Json::int(Json::field($raw, 'quantity', 1), 'quantity')));
             }
         }
         $names = $located->keys();
@@ -262,9 +262,9 @@ final class ObjectiveCheck
     public static function checkFixedPlacements($request, $result, string $unit, array &$issues): void
     {
         $requested = [];
-        foreach (Json::items(Json::get($request, 'fixed_placements', []), 'fixed_placements') as $entry) {
-            $containerId = PyFormat::str(Json::at($entry, 'container_type')) . '#' . PyFormat::str(Json::get($entry, 'container_instance', 1));
-            $position = Json::get($entry, 'position', []);
+        foreach (Json::items(Json::field($request, 'fixed_placements', []), 'fixed_placements') as $entry) {
+            $containerId = PyFormat::str(Json::at($entry, 'container_type')) . '#' . PyFormat::str(Json::field($entry, 'container_instance', 1));
+            $position = Json::field($entry, 'position', []);
             $key = [$containerId, Json::at($entry, 'item_type')];
             foreach (['x', 'y', 'z'] as $axis) {
                 $key[] = Units::toTicks(Json::get($position, $axis, 0), $unit, Units::LENGTH);

@@ -374,6 +374,10 @@ final class ArrayCodec
         return $out;
     }
     private static function point(array $r,string $unit):Point{return new Point(Length::parse($r['x']??0,$unit)->ticks,Length::parse($r['y']??0,$unit)->ticks,Length::parse($r['z']??0,$unit)->ticks);}
+    /** A fixed placement's position, where a coordinate past an integer reads as `PHP_INT_MAX`. */
+    private static function fixedPosition(array $r,string $unit):Point{return new Point(...array_map(static function (string $axis) use ($r, $unit): int {
+        return MeasureReading::coordinateTicks($r[$axis]??0,$unit);
+    },['x','y','z']));}
     private static function box(array $r,string $unit):AxisAlignedBox{return new AxisAlignedBox(self::point($r['origin']??[],$unit),Dimensions::fromArray($r['dimensions'],$unit));}
     /**
      * Absent or null is none. Answered here, so that a request without fixed placements never
@@ -397,7 +401,7 @@ final class ArrayCodec
      *
      * @param array<string,mixed> $r
      */
-    private static function fixedPlacement(array $r,string $unit):FixedPlacement{return new FixedPlacement($r['item_type'],$r['container_type'],self::point($r['position']??[],$unit),Rotation::from($r['orientation']),array_key_exists('container_instance',$r)?(int)JsonValue::integer($r['container_instance']):1,$r['placement_id']??null);}
+    private static function fixedPlacement(array $r,string $unit):FixedPlacement{return new FixedPlacement($r['item_type'],$r['container_type'],self::fixedPosition($r['position']??[],$unit),Rotation::from($r['orientation']),isset($r['container_instance'])?(int)JsonValue::integer($r['container_instance']):1,$r['placement_id']??null);}
     private static function container(array $r,string $unit):Container{$obs=[];foreach($r['obstacles']??[] as $o){$additional=array_map(function ($b) use ($unit) {
         return self::box($b,$unit);
     },$o['additional_boxes']??[]);$obs[]=new Obstacle((string)$o['id'],self::box($o,$unit),$additional);}return new Container((string)$r['id'],Dimensions::fromArray($r['inner_dimensions'],$unit),isset($r['outer_dimensions'])?Dimensions::fromArray($r['outer_dimensions'],$unit):null,Weight::parse($r['tare_weight']??0),isset($r['max_payload'])?Weight::parse($r['max_payload']):null,(int)($r['cost_minor']??0),isset($r['quantity'])?(int)$r['quantity']:null,$obs,$r['tags']??[],isset($r['max_items'])?(int)$r['max_items']:null,$r['metadata']??[],(float)($r['void_fill_reserve_ratio']??0),array_map(static function ($v) {

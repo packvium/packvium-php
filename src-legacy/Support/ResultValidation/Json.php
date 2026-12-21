@@ -54,6 +54,16 @@ final class Json
         return \array_key_exists($key, $value) ? $value[$key] : $default;
     }
 
+    /**
+     * An optional request field as every engine reads it: absent or null is its default (F-9).
+     *
+     * @param mixed $value @param mixed $default @return mixed
+     */
+    public static function field($value, string $key, $default)
+    {
+        return self::get($value, $key) ?? $default;
+    }
+
     /** Python's `d[key]`. @param mixed $value @return mixed */
     public static function at($value, string $key)
     {

@@ -167,7 +167,6 @@ final class FixedPlacementTest extends TestCase
             ['fixed_placements[0].container_instance counts from 1', [array_replace($entry, ['container_instance' => 2 ** 53])]],
             ['fixed_placements[0].container_instance counts from 1', [array_replace($entry, ['container_instance' => 0])]],
             ['fixed_placements[0].position is a point object', [array_replace($entry, ['position' => ['100', '0', '0']])]],
-            ['fixed_placements[0].position is a point object', [array_replace($entry, ['position' => null])]],
             ['fixed_placements[0].position is a point object', [array_replace($entry, ['position' => '100'])]],
             ['fixed_placements[0].position cannot carry ["w"]', [array_replace($entry, ['position' => ['x' => '100', 'w' => '5']])]],
             ['fixed_placements[0].position.x is a measure', [array_replace($entry, ['position' => ['x' => true]])]],
@@ -185,6 +184,19 @@ final class FixedPlacementTest extends TestCase
         }
     }
 
+    public static function testANullInstanceOrPositionIsTheDefault(): void
+    {
+        // F-11: null in an optional field is its default (docs/ERRORS.md), here instance 1 and the origin.
+        foreach (['container_instance', 'position'] as $key) {
+            $stated = self::fixed();
+            unset($stated[$key]);
+            $nulled = array_replace($stated, [$key => null]);
+            $absent = self::fixedRows(ArrayCodec::pack(self::request(null, null, [$stated])));
+            self::assertSame([['box#1', 'cube#1', '0', '0', '0']], $absent, $key);
+            self::assertSame($absent, self::fixedRows(ArrayCodec::pack(self::request(null, null, [$nulled]))), $key);
+        }
+    }
+
     public static function testAFixedPlacementIsReadByValueAndAnEmptyPositionIsTheOrigin(): void
     {
         $entry = array_replace(self::fixed('100'), ['container_instance' => 1.0]);
@@ -197,6 +209,18 @@ final class FixedPlacementTest extends TestCase
         self::assertSame([], self::fixedRows(ArrayCodec::pack($request)));
         unset($request['fixed_placements']);
         self::assertSame([], self::fixedRows(ArrayCodec::pack($request)));
+    }
+
+    public static function testAFixedPointWhoseFarCornerPassesTheIntegerRangeIsOutside(): void
+    {
+        // The JSON reader caps a coordinate at 2^53 ticks, so only a Point built in code can
+        // carry one this far; its far corner would become a float mid-geometry.
+        [$items, $containers] = self::domain();
+        foreach ([[PHP_INT_MAX - 1, 0, 0], [0, PHP_INT_MAX - 1, 0], [0, 0, PHP_INT_MAX - 1]] as [$x, $y, $z]) {
+            $far = new FixedPlacement('cube', 'box', new Point($x, $y, $z), Rotation::LWH);
+            self::assertThrowsMatching(FixedPlacementException::class, 'outside_container: cube#1',
+                static fn() => (new Packer(new PackingConfig()))->pack($items, $containers, [$far]));
+        }
     }
 
     public static function testTheValidatorCatchesAMovedFixedItem(): void

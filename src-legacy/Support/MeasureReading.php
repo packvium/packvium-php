@@ -76,6 +76,37 @@ final class MeasureReading
         return $kind::parse(self::normalised($value), $unit)->ticks;
     }
 
+    /**
+     * The ticks of a fixed placement's coordinate `coordinateVerdict` found readable or too
+     * large, at most 2^53. Every container is at most 2^53 - 1 ticks on a side, so admission
+     * finds a coordinate past that outside its container, as the reference does with its exact
+     * integers (docs/ERRORS.md), and no sum of a position and a side overflows.
+     *
+     * @param mixed $value
+     */
+    public static function coordinateTicks($value, string $unit): int
+    {
+        $beyond = JsonValue::MAX_EXACT_MAGNITUDE + 1;
+        return self::coordinateVerdict($value, $unit) === self::TOO_LARGE
+            ? $beyond
+            : \min(self::ticks($value, Length::class, $unit), $beyond);
+    }
+
+    /**
+     * `verdict` for a fixed placement's coordinate, where a whole JSON number past 2^53 - 1 is
+     * too large whether `json_decode` kept it an `int` or made it a float.
+     *
+     * @param mixed $value
+     * @return self::READABLE|self::NEGATIVE|self::UNREADABLE|self::TOO_LARGE
+     */
+    public static function coordinateVerdict($value, string $unit): string
+    {
+        if (self::isWholeBeyondExact($value)) {
+            return $value < 0 ? self::NEGATIVE : self::TOO_LARGE;
+        }
+        return self::verdict($value, Length::class, $unit);
+    }
+
     /** @param class-string<Length>|class-string<Weight> $kind */
     public static function knowsUnit(string $kind, string $unit): bool
     {

@@ -818,6 +818,13 @@ final class SolverTest extends TestCase
         self::assertSame($frozen->share(1,4)->remainingNs(),$frozen->slice(4)->remainingNs());
     }
 
+    /**: the block lattice runs on all the time left; every other start keeps its share. */
+    public static function testTheBlockStartRunsOnAllTheTimeLeft(): void
+    {
+        self::assertTrue(SolverOrchestrator::runsUnsliced(new HomogeneousBlockSolver()));
+        self::assertFalse(SolverOrchestrator::runsUnsliced(new ExtremePointSolver()));
+    }
+
     public static function testASliceKeepsTheInjectedClock(): void
     {
         $clock=self::checkBudgetClock();

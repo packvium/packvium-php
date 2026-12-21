@@ -52,6 +52,19 @@ final class RevisionOutcomesTest extends TestCase
         self::assertSame(['carton_id' => 'box-b'], $event->payload);
     }
 
+    /** A revision decoded as an associative array is still read, through the reader's own guard. */
+    public static function testARevisionDecodedAsAnArrayGivesTheSameEvents(): void
+    {
+        [$revisions] = PlanRevisionTest::chain();
+        $asArray = json_decode((string) json_encode($revisions[1]), true);
+        self::assertSame(
+            array_map(static fn(OutcomeEvent $event): string => $event->eventId,
+                RevisionOutcomes::revisionOutcomeEvents($revisions[1], 'order-1', 500)),
+            array_map(static fn(OutcomeEvent $event): string => $event->eventId,
+                RevisionOutcomes::revisionOutcomeEvents($asArray, 'order-1', 500)),
+        );
+    }
+
     public static function testTheRootRevisionRecordsNothing(): void
     {
         [$revisions] = PlanRevisionTest::chain();

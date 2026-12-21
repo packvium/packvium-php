@@ -293,6 +293,28 @@ final class PlanRevision
         }
     }
 
+    /**
+     * A revision's events with their admitted sequences, after the reader's own checks:
+     * `invalid_revision` when the document is not a revision, then `invalid_event` for the first
+     * event whose shape no revision may carry. O(e) for e events.
+     *
+     * @internal the guard RevisionOutcomes shares with this class, not a contract of its own
+     * @param mixed $document
+     * @return list<array{0: int, 1: stdClass}>
+     */
+    public static function admittedEvents($document): array
+    {
+        self::requireRevision($document);
+        $hulls = self::hullTypes($document->request);
+        foreach ($document->events as $event) {
+            self::requireShape($event, $hulls);
+        }
+        return \array_map(
+            static fn(stdClass $event): array => [(int) JsonValue::integer($event->sequence), $event],
+            $document->events,
+        );
+    }
+
     /** A revision number `requireRevision` has already judged an integer. */
     private static function number(stdClass $revision): int
     {
@@ -542,6 +564,12 @@ final class PlanRevision
     {
         $copy = self::tree($placement);
         unset($copy->placement_id);
+        // A null instance or position is the default, so it is left out like an absent one.
+        foreach (['container_instance', 'position'] as $name) {
+            if (JsonValue::has($copy, $name) && $copy->{$name} === null) {
+                unset($copy->{$name});
+            }
+        }
         if (!JsonValue::has($copy, 'container_instance')) {
             $copy->container_instance = 1;
         }
@@ -682,7 +710,7 @@ final class PlanRevision
             if (!\is_string($machineId) || !isset($machines[$machineId])) {
                 continue;
             }
-            $instance = JsonValue::integer(JsonValue::has($entry, 'container_instance') ? $entry->container_instance : 1);
+            $instance = JsonValue::integer(JsonValue::get($entry, 'container_instance') ?? 1);
             $stockId = "{$machineId}@{$revision}#" . ($instance === null ? 'None' : $instance);
             if (!isset($named[$stockId])) {
                 $cuts ??= self::cutBoxes($artifact);

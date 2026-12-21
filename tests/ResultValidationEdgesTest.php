@@ -41,14 +41,15 @@ final class ResultValidationEdgesTest extends TestCase
 
     // ------------------------------------------------------------------ accounting
 
-    public static function testAPolicyRuleWhoseAppliesToIsNotAnObjectIsRefused(): void
+    /** Since 1.14.0 a rule no engine would admit is skipped, not refused (owner decision). */
+    public static function testAPolicyRuleWhoseAppliesToIsNotAnObjectIsSkipped(): void
     {
         $request = self::REQUEST;
         $request['policy'] = ['as_of' => 1, 'rules' => [[
             'id' => 'r', 'version' => 1, 'applies_to' => ['x'],
             'require_container_tag' => ['item_tag' => 'a', 'container_tag' => 'b'],
         ]]];
-        self::assertRefused(MalformedResult::SHAPE, 'applies_to must be an object', $request, ArrayCodec::pack(self::REQUEST));
+        self::assertIssues([], $request, ArrayCodec::pack(self::REQUEST));
     }
 
     public static function testAPolicyRejectionIsRefutedOnceAContainerCarriesTheRequiredTag(): void
@@ -97,6 +98,24 @@ final class ResultValidationEdgesTest extends TestCase
         $request = self::REQUEST;
         $request['containers'][0]['tag_limits'] = ['x'];
         self::assertRefused(MalformedResult::SHAPE, 'tag_limits must be an object', $request, ArrayCodec::pack(self::REQUEST));
+    }
+
+    public static function testAListFieldDecodedAsAnObjectIsRefusedButNotInsideMetadataOrPolicy(): void
+    {
+        $result = ArrayCodec::pack(self::REQUEST);
+        $text = json_encode(self::REQUEST, JSON_THROW_ON_ERROR);
+        $keyed = \Packvium\Support\RequestJson::decode(
+            str_replace('"items":[', '"metadata":{"tags":{"0":"x"}},"policy":{"rules":{"0":1}},"items":[', $text));
+        self::assertSame([], validate($keyed, $result));
+        $request = \Packvium\Support\RequestJson::decode(str_replace('"items":[{', '"items":[{"allowed_rotations":{"0":"LWH"},', $text));
+        self::assertRefused(MalformedResult::SHAPE, 'allowed_rotations must be a list, got dict', $request, $result);
+    }
+
+    public static function testTagLimitsKeyedByIndexStayAnObject(): void
+    {
+        $request = self::REQUEST;
+        $request['containers'][0]['tag_limits'] = (object) ['0' => 1];
+        self::assertSame([], validate($request, ArrayCodec::pack(self::REQUEST)));
     }
 
     public static function testAPressureLimitWithoutACompressionRatioIsRefused(): void
@@ -160,6 +179,14 @@ final class ResultValidationEdgesTest extends TestCase
             'centre_of_gravity_unsupported: cube#2: centroid outside its support hull',
             'score_mismatch: reported [0, 1, 0, 0, 1000000], recomputed [0, 1, 0, 0, 1500000]',
         ], $request, $result);
+    }
+
+    /** Python's list ordering: the first unequal element decides, then the length. */
+    public static function testListsOrderByTheirFirstUnequalElement(): void
+    {
+        self::assertSame(-1, Json::compare([1, 2], [1, 3]));
+        self::assertSame(1, Json::compare([1, 3, 0], [1, 2]));
+        self::assertSame(-1, Json::compare([1], [1, 0]));
     }
 
     public static function testANestedItemKeepsItsOtherSupportersInIndexOrderAfterItsPredecessor(): void

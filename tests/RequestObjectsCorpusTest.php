@@ -30,6 +30,10 @@ final class RequestObjectsCorpusTest extends TestCase
     private const UNKNOWN_KEY = 'an object has no place for a key its class does not declare';
     private const COERCED = 'the codec casts it, so the objects it builds are a different, valid request';
     private const TYPED = 'a typed parameter cannot hold it';
+    private const SEED_CAST = 'an int seed cannot hold it, and the codec\'s cast makes it another integer';
+    private const INT_CAST = 'an int quantity cannot hold it, and the codec\'s cast makes it another integer';
+    private const FLOAT_MEASURE = 'past PHP_INT_MAX json_decode makes it a float, which a measure refuses as input';
+    private const INDEX_KEYED = 'decoded as arrays the object {"0": ...} is the list it spells; only RequestJson tells them apart';
     private const OUTPUT = 'the output units are arguments of the result\'s serializer, not part of the objects packed';
     private const UNITS = 'the request\'s length unit is an argument of each measure, not an object packed';
     private const CONSTRUCTOR_FIRST = 'two faults: a constructor refuses its own value as the object is built, '
@@ -39,15 +43,30 @@ final class RequestObjectsCorpusTest extends TestCase
     private const NEGATIVE_POSITION = 'a Point cannot hold a negative coordinate; the measure it is read with '
         . 'refuses it as negative_measure, where the JSON path names the placement';
 
+    private const BEYOND_INT_TICKS = 'a Point holds integer ticks, and this coordinate in ticks is past PHP_INT_MAX';
     private const JSON_NUMBER = 'a JSON number past 2^53 - 1 is a rule of the JSON text; an object holds the exact integer';
     /** Cases with no object form: the value cannot be held, or the codec changes it. */
     private const NOT_OBJECTS = [
+        'item-allowed-rotations-index-keyed-object' => self::INDEX_KEYED,
+        'item-tags-index-keyed-object' => self::INDEX_KEYED,
+        'container-access-directions-index-keyed-object' => self::INDEX_KEYED,
+        'items-index-keyed-object' => self::INDEX_KEYED,
         'item.weight=2^63 ticks' => 'a Weight cannot hold more than PHP_INT_MAX ticks',
         'item.max_top_load=2^63 ticks' => 'a Weight cannot hold more than PHP_INT_MAX ticks',
         'container.tare_weight=2^63 ticks' => 'a Weight cannot hold more than PHP_INT_MAX ticks',
         'container.max_payload=2^63 ticks' => 'a Weight cannot hold more than PHP_INT_MAX ticks',
         'container.max_stack_density=2^63 ticks' => 'a Weight cannot hold more than PHP_INT_MAX ticks',
         'container.made_to_measure.tare_per_square_metre=2^63 ticks' => 'a Weight cannot hold more than PHP_INT_MAX ticks',
+        'configuration.seed=2^63+1' => self::SEED_CAST,
+        'configuration.seed=2^64+1' => self::SEED_CAST,
+        'configuration.seed=1e300' => self::SEED_CAST,
+        'configuration.seed=-1e300' => self::SEED_CAST,
+        'item.quantity=2^64+1' => self::INT_CAST,
+        'item.quantity=10^308' => self::INT_CAST,
+        'item.dimensions.length=2^64+1' => self::FLOAT_MEASURE,
+        'item.dimensions.length=-(2^64+1)' => self::FLOAT_MEASURE,
+        'item.dimensions.length=10^308' => self::FLOAT_MEASURE,
+        'item.dimensions.length=-10^308' => self::FLOAT_MEASURE,
         'obstacle-origin-false' => 'ArrayCodec::point takes an array, not a boolean',
         'obstacle-origin-zero' => 'ArrayCodec::point takes an array, not a number',
         'obstacle-origin-nonempty-list' => 'the private codec reads a coordinate list as a different, valid Point at the origin',
@@ -95,8 +114,34 @@ final class RequestObjectsCorpusTest extends TestCase
         'item-id-number' => self::COERCED,
         'item-quantity-text' => self::COERCED,
         'container-access-directions-not-list' => self::COERCED,
+        'configuration.seed=7.5' => self::COERCED,
+        'configuration.seed="7"' => self::COERCED,
+        'configuration.seed=true' => self::COERCED,
+        'configuration.seed=0.5' => self::COERCED,
+        'configuration.seed=1e-1' => self::COERCED,
+        'configuration.seed=[]' => self::COERCED,
+        'configuration.seed={}' => self::COERCED,
+        'configuration.seed=[7]' => self::COERCED,
+        'configuration.seed={"value":7}' => self::COERCED,
+        'configuration.seed=""' => self::COERCED,
+        'configuration.seed=false' => self::COERCED,
+        'configuration.seed=123456789012345678901234567890' => self::TYPED,
         'effort-limit-text' => self::TYPED,
         'item-accepts-stacking-groups-not-list' => self::TYPED,
+        // F-2: an Item and a Container hold their tag lists as typed arrays.
+        'item-tags-not-list' => self::TYPED,
+        'item-incompatible-tags-not-list' => self::TYPED,
+        'item-eligible-container-tags-not-list' => 'json_decode makes an object an array, which an array parameter holds as its values',
+        'container-tags-not-list' => self::TYPED,
+        'item-tag-lists-before-booleans' => self::TYPED,
+        'item-hull-vertices-before-tag-lists' => 'ArrayCodec::hullVertices takes a list, not a number',
+        'container-tag-limits-before-tags' => self::CONSTRUCTOR_FIRST,
+        // F-1: a Point holds integer ticks; these coordinates are past PHP_INT_MAX ticks or a float.
+        'fixed-position-whole-number-past-2^53' => self::BEYOND_INT_TICKS,
+        'fixed-position-whole-number-past-2^63' => self::BEYOND_INT_TICKS,
+        'fixed-position-negative-past-2^53' => self::BEYOND_INT_TICKS,
+        'fixed-placement-id-beside-a-whole-number-past-2^53' => self::BEYOND_INT_TICKS,
+        'fixed-position-1e300' => self::FLOAT_MEASURE,
         'item-side-boolean' => self::TYPED,
         'container-gusseted-bag-side-gusset-depth-boolean' => self::TYPED,
         'container-gusseted-bag-bottom-gusset-depth-boolean' => self::TYPED,
@@ -210,7 +255,7 @@ final class RequestObjectsCorpusTest extends TestCase
     ];
 
     /** Pinned, so the skip set cannot grow without this line changing too. */
-    private const SKIPPED = 154;
+    private const SKIPPED = 192;
 
     public static function testTheSkipSetIsPinnedAndNamesOnlyCorpusCases(): void
     {
@@ -240,7 +285,8 @@ final class RequestObjectsCorpusTest extends TestCase
     {
         $matching = [];
         foreach (self::corpus() as $name => $request) {
-            if (!isset(self::skips()[$name])) {
+            // The array path packs these by construction; RequestJsonTest holds the JSON path to them.
+            if (!isset(self::skips()[$name]) || self::skips()[$name] === self::INDEX_KEYED) {
                 continue;
             }
             [$json, $objects, $stage] = self::outcomes($request);

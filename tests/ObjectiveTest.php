@@ -246,6 +246,26 @@ final class ObjectiveTest extends TestCase
         self::assertSame($twoContainers, $candidates[0]); // lowest_cost prefers 200 over 1000, even as 2 boxes
     }
 
+    public static function testLowestCostOpensTwoCheapBoxesRatherThanOneDearOne(): void
+    {
+        // The box that seats the most pieces held all eight cubes at 1000; two
+        // boxes at 100 hold them too. The greedy plan is built both ways, the cheaper kept.
+        foreach (['fast', 'balanced', 'quality'] as $profile) {
+            $result = \Packvium\Serialization\ArrayCodec::pack([
+                'units' => ['length' => 'mm'],
+                'configuration' => ['solver_profile' => $profile, 'objective' => 'lowest_cost', 'time_limit_ms' => 60000,
+                    'effort_budget' => ['max_candidates_evaluated' => 1000000]],
+                'items' => [['id' => 'cube', 'quantity' => 8, 'dimensions' => ['length' => '100', 'width' => '100', 'height' => '100']]],
+                'containers' => [
+                    ['id' => 'dear', 'cost_minor' => 1000, 'inner_dimensions' => ['length' => '200', 'width' => '200', 'height' => '200']],
+                    ['id' => 'cheap', 'cost_minor' => 100, 'inner_dimensions' => ['length' => '200', 'width' => '200', 'height' => '100']],
+                ],
+            ]);
+            self::assertSame([], $result['unpacked_items'], $profile);
+            self::assertSame(['cheap', 'cheap'], array_column($result['containers'], 'container_type'), $profile);
+        }
+    }
+
     public static function testTheDefaultObjectiveNameReproducesTodaysRankingExactly(): void
     {
         $items = [Support::item('cube', 100, 100, 100, ['quantity' => 8])];

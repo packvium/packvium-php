@@ -53,7 +53,7 @@ final class Facts
         if (!\is_bool($effortLimited)) {
             throw MalformedResult::contract('algorithm.effort_limit_reached must be a boolean');
         }
-        $budget = Json::get(Json::get($request, 'configuration', []), 'effort_budget');
+        $budget = Json::get(Json::field($request, 'configuration', []), 'effort_budget');
         if ($budget === null) {
             if ($effortLimited) {
                 $issues[] = new ResultIssue('effort_budget_mismatch', 'effort_limit_reached is true but the request has no effort_budget');

@@ -91,6 +91,78 @@ final class ParetoTest extends TestCase
             static fn() => Pareto::dominates(['cost' => 1.0], ['cost' => NAN], ['cost' => false]));
     }
 
+    /**
+     *, the owner's decision of 2026-12-19: every finite metric is admitted. Replaces 's
+     * `testAFloatOutsideTheExactRangeIsRefused`, which pinned the refusal of 2^53, 1e300 and the one-box float.
+     */
+    public static function testEveryFiniteMetricIsAdmittedAsGiven(): void
+    {
+        $score = self::oneBoxScore()[1];
+        self::assertSame(3628738960000000000, $score);
+        foreach ([9007199254740992, -9007199254740992, 9007199254740993, -9007199254740993, $score, $score + 1,
+                  \PHP_INT_MAX, \PHP_INT_MIN, 9007199254740992.0, -9007199254740992.0, 1e300, (float) $score,
+                  9007199254740991, -9007199254740991, 0.5, INF, -INF] as $value) {
+            self::assertSame($value, (new CandidateResult('fast', 'test', ['cost' => $value]))->metrics['cost']);
+        }
+    }
+
+    /** Replaces `testAnExactIntegerPastTheRangeStaysUsable`'s ordering half and 's mixed refusal. */
+    public static function testValuesAreOrderedByExactValueAcrossIntAndFloat(): void
+    {
+        $lowerIsBetter = ['cost' => false];
+        $score = 3628738960000000000;
+        foreach ([[9007199254740991, 9007199254740992], [9007199254740992, 9007199254740993],
+                  [-9007199254740993, -9007199254740992], [$score, $score + 1],
+                  [9007199254740991, $score], [\PHP_INT_MAX - 1, \PHP_INT_MAX], [\PHP_INT_MIN, \PHP_INT_MIN + 1],
+                  // An int against a float: the order is the mathematical one, which PHP's own int <=> float rounds away.
+                  [9007199254740992.0, 9007199254740993], [-9007199254740993, -9007199254740992.0],
+                  [(float) $score, $score + 1], [$score - 1, (float) $score + 1024.0],
+                  [\PHP_INT_MAX, 9.2233720368547758E18], [-9.2233720368547758E18 - 2048.0, \PHP_INT_MIN],
+                  [2.5, 9007199254740993], [9007199254740993, INF], [-INF, \PHP_INT_MIN], [0.5, 1], [1, 1.5]] as [$smaller, $larger]) {
+            self::assertTrue(Pareto::dominates(['cost' => $smaller], ['cost' => $larger], $lowerIsBetter), \var_export([$smaller, $larger], true));
+            self::assertFalse(Pareto::dominates(['cost' => $larger], ['cost' => $smaller], $lowerIsBetter));
+            self::assertFalse(Pareto::dominates(['cost' => $larger], ['cost' => $larger], $lowerIsBetter));
+        }
+    }
+
+    /** A float equal to an int ties it; the exact comparison does not invent a difference. */
+    public static function testAFloatEqualToAnIntegerTiesIt(): void
+    {
+        foreach ([[1 << 60, (float) (1 << 60)], [3628738960000000000, 3628738960000000000.0], [5, 5.0], [-(1 << 53), -9007199254740992.0],
+                  [0, -0.0], [\PHP_INT_MIN, -9.2233720368547758E18]] as [$integer, $number]) {
+            self::assertFalse(Pareto::dominates(['cost' => $integer], ['cost' => $number], ['cost' => false]));
+            self::assertFalse(Pareto::dominates(['cost' => $number], ['cost' => $integer], ['cost' => false]));
+        }
+    }
+
+    /** `PHP_INT_MAX` is below 2^63 as a float, though PHP's own comparison calls them equal. */
+    public static function testPhpIntMaxIsBelowTheFloatThatRoundsToIt(): void
+    {
+        self::assertTrue(Pareto::dominates(['cost' => \PHP_INT_MAX], ['cost' => 9.2233720368547758E18], ['cost' => false]));
+        self::assertFalse(Pareto::dominates(['cost' => 9.2233720368547758E18], ['cost' => \PHP_INT_MAX], ['cost' => false]));
+        self::assertSame(-1, \Packvium\Support\JsonValue::compareNumbers(\PHP_INT_MAX, 9.2233720368547758E18));
+        self::assertSame(1, \Packvium\Support\JsonValue::compareNumbers(9.2233720368547758E18, \PHP_INT_MAX));
+        self::assertSame(0, \Packvium\Support\JsonValue::compareNumbers(\PHP_INT_MIN, -9.2233720368547758E18));
+    }
+
+    /** The report ranks by exact value, for both directions and across int and float, including `PHP_INT_MIN`. */
+    public static function testAReportRanksByExactValue(): void
+    {
+        $score = 3628738960000000000;
+        foreach ([[false, [$score + 1, (float) $score, $score]], [true, [-$score - 1, -(float) $score, -$score]],
+                  [true, [\PHP_INT_MIN + 1, -9.2233720368547758E18, \PHP_INT_MIN]]] as [$higher, [$worse, $tieA, $tieB]]) {
+            $candidates = [new CandidateResult('p', 'a', ['m' => $worse]),
+                new CandidateResult('p', 'b', ['m' => $tieA]), new CandidateResult('p', 'c', ['m' => $tieB])];
+            $report = Pareto::generateReport($candidates, ['m' => $higher])[0];
+            if ($higher && $worse === \PHP_INT_MIN + 1) {
+                self::assertSame(['a'], $report->paretoOptimal);
+                continue;
+            }
+            self::assertSame(['b', 'c'], $report->paretoOptimal);
+            self::assertSame(['a'], $report->dominated);
+        }
+    }
+
     /** Deliberately allowed: "unpriceable" as an infinite cost gets the answer it means. */
     public static function testInfinitiesCompareAsTheEndsOfTheNumberLine(): void
     {
@@ -223,7 +295,8 @@ final class ParetoTest extends TestCase
      */
     public static function testPreparedFrontiersMatchIndependentPairwiseComparison(): void
     {
-        $values = [-INF, -1e100, -1, -0.0, 0, 1, 1e100, INF];
+        // The exact range's own edges: an integral metric past them is refused (D-6).
+        $values = [-INF, -9007199254740991, -1, -0.0, 0, 1, 9007199254740991, INF];
         $state = 914;
         $next = static function (int $bound) use (&$state): int {
             // A 31-bit linear congruential generator: deterministic on every PHP build.
@@ -269,12 +342,68 @@ final class ParetoTest extends TestCase
         }
     }
 
-    /** PHP has no type for "a number", so the comparison refuses anything else by name. */
-    public static function testANonNumericMetricIsRefusedByName(): void
+    /**
+     * A metric that is not a number is the `InvalidArgumentException` v1.13.0 threw, not a
+     * `ParetoReportException` (a `RuntimeException`), so a caller's unchanged catch still handles it. The
+     * catch below is the v1.13.0 caller's; it is not widened. The shared diagnostic is a probe's affair.
+     */
+    public static function testANonNumericMetricStaysAnInvalidArgumentException(): void
     {
-        self::assertThrowsMatching(\InvalidArgumentException::class, "metric 'cost' is not a number",
-            static fn() => new CandidateResult('fast', 'php', ['cost' => '10']));
-        self::assertThrowsMatching(\InvalidArgumentException::class, "left candidate: metric 'cost' is not a number",
-            static fn() => Pareto::dominates(['cost' => true], ['cost' => 1.0], ['cost' => false]));
+        $handled = [];
+        try {
+            new CandidateResult('fast', 'test', ['cost' => 'bad']);
+        } catch (\InvalidArgumentException $error) {
+            $handled[] = $error;
+        }
+        try {
+            Pareto::dominates(['cost' => 'bad'], ['cost' => 1.0], ['cost' => false]);
+        } catch (\InvalidArgumentException $error) {
+            $handled[] = $error;
+        }
+        try {
+            Pareto::dominates(['cost' => 1.0], ['cost' => true], ['cost' => false]);
+        } catch (\InvalidArgumentException $error) {
+            $handled[] = $error;
+        }
+        self::assertSame(3, \count($handled), 'the v1.13.0 catch handled each call');
+        self::assertSame("test on profile fast: metric 'cost' is not a number", $handled[0]->getMessage());
+        self::assertSame("left candidate: metric 'cost' is not a number", $handled[1]->getMessage());
+        self::assertSame("right candidate: metric 'cost' is not a number", $handled[2]->getMessage());
+        foreach ($handled as $error) {
+            self::assertSame(\InvalidArgumentException::class, $error::class);
+            self::assertFalse($error instanceof ParetoReportException);
+            self::assertFalse($error instanceof \RuntimeException);
+        }
+    }
+
+    /**: NaN keeps the Pareto hierarchy, apart from the non-number. */
+    public static function testNanStaysUnderParetoReportException(): void
+    {
+        foreach ([NAN] as $value) {
+            try {
+                new CandidateResult('fast', 'test', ['cost' => $value]);
+                self::assertTrue(false, 'refused');
+            } catch (NonFiniteMetricException $error) {
+                self::assertTrue($error instanceof ParetoReportException);
+                self::assertTrue($error instanceof \RuntimeException);
+                self::assertFalse($error instanceof \InvalidArgumentException);
+            }
+        }
+    }
+
+    /** A big int beside a non-number: the first axis in code-point order names the refusal. */
+    public static function testABigIntegerBesideANonNumberNamesTheNonNumber(): void
+    {
+        self::assertThrowsMatching(\InvalidArgumentException::class, "metric 'a' is not a number",
+            static fn() => new CandidateResult('p', 'e', ['b' => 3628738960000000000, 'a' => 'bad']));
+        self::assertThrowsMatching(NonFiniteMetricException::class, "metric 'a' is NaN",
+            static fn() => new CandidateResult('p', 'e', ['b' => 'bad', 'a' => NAN]));
+    }
+
+    /** With more than one bad axis the refusal names the first in code-point order, whatever order the array was built in. */
+    public static function testTheRefusalNamesTheFirstAxisInCodePointOrder(): void
+    {
+        self::assertThrowsMatching(NonFiniteMetricException::class, "left candidate: metric '10' is NaN",
+            static fn() => Pareto::dominates(['b' => NAN, '2' => NAN, '10' => NAN], ['b' => 1, '2' => 1, '10' => 1], ['b' => true]));
     }
 }

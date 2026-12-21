@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Packvium\Tests;
 
 use JsonException;
+use Packvium\Support\RequestJson;
 use Packvium\Validation\MalformedResult;
 
 use function Packvium\Validation\validate;
@@ -16,7 +17,9 @@ use function Packvium\Validation\validate;
  * reaches every arc, issue code and refusal kind the full corpus reaches in the reference, each
  * pair with the reference's outcome.
  *
- * Each document is decoded as a PHP caller decodes one, and agreement is
+ * The request is decoded as the engine's own JSON entry decodes it (`RequestJson::decode`,
+ * which keeps a list field written as an object an object, F-13), the result as a PHP caller
+ * decodes one, as `conformance/result_validation/php_probe.php` does. Agreement is
  * `conformance/result_validation/run.py`'s rule: the same issues, code and detail, in order;
  * or, where the reference raised `MalformedResult`, a `contract` refusal with the same message
  * (up to a quoted Python exception); or, where it failed another way, any refusal.
@@ -58,7 +61,7 @@ final class ResultValidationCorpusTest extends TestCase
     private static function outcome(string $requestText, string $resultText): array
     {
         try {
-            $request = \json_decode($requestText, true, 512, \JSON_THROW_ON_ERROR);
+            $request = RequestJson::decode($requestText);
             $result = \json_decode($resultText, true, 512, \JSON_THROW_ON_ERROR);
             if (!\is_array($request) || !\is_array($result)) {
                 throw MalformedResult::shape('a document is not a JSON object');

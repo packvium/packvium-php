@@ -5,7 +5,7 @@ namespace Packvium\Algorithm\Internal;
 use Packvium\Config\PackingConfig;
 use Packvium\Extension\CandidateScorer;
 use Packvium\Result\StartRecord;
-use Packvium\Algorithm\{Deadline,EffortBudget,PortfolioRun,RawSolution,SearchStats,SingleContainerSolver};
+use Packvium\Algorithm\{Deadline,EffortBudget,PortfolioRun,RawSolution,SearchStats,SingleContainerSolver,SolverOrchestrator};
 
 /**
  * The fork-based concurrent portfolio, loaded only when `parallelStarts` is above 1. A part of `SolverOrchestrator` kept in its own file so PHP compiles it only when a
@@ -59,7 +59,8 @@ final class ConcurrentStarts
 
         [$solver0,$orderName0,$order0]=$starts[0];
         $stats0=new SearchStats();
-        $budget0=$call('startBudget',$deadline,$effortBudget,$stats0,count($starts));
+        $budget0=$call('startBudget',$deadline,$effortBudget,$stats0,count($starts),
+            SolverOrchestrator::runsUnsliced($solver0)?count($starts):1);
         [$packed0,$unpacked0,$exhaustive0,$reached0,$dominantLattice0]=$call('acrossContainers',$solver0,$order0,$containers,$config,$stats0,$budget0,$preloaded);
         [$wallReached0,$effortReached0]=$call('limitsReached',$reached0,$budget0->effortStopped(),$budget0->remainingNs());
         $unpacked0=$call('effortLimited',$unpacked0,$effortReached0);

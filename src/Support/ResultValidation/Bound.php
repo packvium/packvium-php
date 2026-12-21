@@ -148,7 +148,7 @@ final class Bound
      */
     private static function stated($request, $status, Ordered $items, Ordered $containers): array
     {
-        $name = Json::get(Json::get($request, 'configuration', []), 'objective', 'default');
+        $name = Json::field(Json::field($request, 'configuration', []), 'objective', 'default');
         if (!\is_string($name) || !\array_key_exists($name, self::ORDERS)) {
             return [null, 'objective ' . PyFormat::repr($name) . ' has no bound'];
         }
@@ -165,7 +165,7 @@ final class Bound
         }
         [$volumes, $weights, $values, $shrinks, $types] = self::inputs($items, $containers);
         $billing = \in_array($name, self::BILLED, true)
-            ? self::billing(Json::get($request, 'configuration', []), $containers) : null;
+            ? self::billing(Json::field($request, 'configuration', []), $containers) : null;
         return self::objectiveBound($volumes, $weights, $values, $shrinks, $types, $name, $billing);
     }
 
@@ -208,8 +208,8 @@ final class Bound
         }
         $read = static function ($value, string $what) { return Json::pyInt($value, $what); };
         $prices = Json::items(Json::at($table, 'prices_minor'), 'prices_minor');
-        $minimum = $read(Json::get($table, 'minimum_charge_minor', 0), 'minimum_charge_minor');
-        $permille = $read(Json::get($table, 'fuel_surcharge_permille', 0), 'fuel_surcharge_permille');
+        $minimum = $read(Json::field($table, 'minimum_charge_minor', 0), 'minimum_charge_minor');
+        $permille = $read(Json::field($table, 'fuel_surcharge_permille', 0), 'fuel_surcharge_permille');
         $brackets = [];
         foreach (Json::items(Json::at($table, 'weight_brackets_g'), 'weight_brackets_g') as $index => $grams) {
             if (!\array_key_exists($index, $prices)) {

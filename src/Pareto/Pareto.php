@@ -2,6 +2,7 @@
 declare(strict_types=1);
 namespace Packvium\Pareto;
 
+use Packvium\Support\JsonValue;
 use Packvium\Support\PyFormat;
 
 /**
@@ -28,6 +29,7 @@ final class Pareto
      * @param array<string,bool>      $higherIsBetter
      * @throws InconsistentAxesException when either side is missing a named axis
      * @throws NonFiniteMetricException  when either side carries a `NaN`
+     * @throws \InvalidArgumentException when either side carries a value that is not a number
      */
     public static function dominates(array $a, array $b, array $higherIsBetter): bool
     {
@@ -46,10 +48,11 @@ final class Pareto
         foreach ($higherIsBetter as $axis => $higherWins) {
             $left = $a[$axis];
             $right = $b[$axis];
-            if ($higherWins ? $left < $right : $left > $right) {
+            $order = JsonValue::compareNumbers($left, $right);
+            if ($higherWins ? $order < 0 : $order > 0) {
                 $atLeastAsGood = false;
             }
-            if ($higherWins ? $left > $right : $left < $right) {
+            if ($higherWins ? $order > 0 : $order < 0) {
                 $strictlyBetter = true;
             }
         }
@@ -119,15 +122,18 @@ final class Pareto
                 }
             }
         }
+        // Metrics are kept as they were given and read through `order()`, never negated: the
+        // negation of `PHP_INT_MIN` is not an int, and a float conversion rounds.
+        $directions = \array_values($higherIsBetter);
         $vectors = [];
         foreach ($candidates as $candidate) {
             $vector = [];
             foreach ($higherIsBetter as $axis => $higher) {
-                $vector[] = $higher ? -$candidate->metrics[$axis] : $candidate->metrics[$axis];
+                $vector[] = $candidate->metrics[$axis];
             }
             $vectors[] = $vector;
         }
-        $optimal = \count($higherIsBetter) === 2 ? self::twoAxisFrontier($vectors) : self::vectorFrontier($vectors);
+        $optimal = \count($higherIsBetter) === 2 ? self::twoAxisFrontier($vectors, $directions) : self::vectorFrontier($vectors, $directions);
         $onFrontier = [];
         $dominated = [];
         foreach ($candidates as $index => $candidate) {
@@ -157,18 +163,19 @@ final class Pareto
     }
 
     /**
-     * O(c^2 * k): a vector survives unless another, different one is no larger on every axis.
+     * O(c^2 * k): a vector survives unless another, different one is no worse on every axis.
      *
      * @param list<list<int|float>> $vectors
+     * @param list<bool>            $directions whether higher is better, per axis
      * @return array<int,true> the surviving indices
      */
-    private static function vectorFrontier(array $vectors): array
+    private static function vectorFrontier(array $vectors, array $directions): array
     {
         $optimal = [];
         foreach ($vectors as $index => $vector) {
             $dominated = false;
             foreach ($vectors as $other) {
-                if (self::compareVectors($other, $vector) !== 0 && self::noLarger($other, $vector)) {
+                if (self::compareVectors($other, $vector, $directions) !== 0 && self::noWorse($other, $vector, $directions)) {
                     $dominated = true;
                     break;
                 }
@@ -182,26 +189,27 @@ final class Pareto
 
     /**
      * O(c log c): sort by the first axis, then one sweep keeps each run of equal first values
-     * whose least second value beats everything before it.
+     * whose best second value beats everything before it.
      *
      * @param list<list<int|float>> $vectors
+     * @param list<bool>            $directions
      * @return array<int,true> the surviving indices
      */
-    private static function twoAxisFrontier(array $vectors): array
+    private static function twoAxisFrontier(array $vectors, array $directions): array
     {
         $order = \array_keys($vectors);
         // Equal vectors are interchangeable here, so the order among them cannot change the answer.
-        \usort($order, static fn(int $left, int $right): int => self::compareVectors($vectors[$left], $vectors[$right]));
+        \usort($order, static fn(int $left, int $right): int => self::compareVectors($vectors[$left], $vectors[$right], $directions));
         $optimal = [];
         $bestY = null;
         $count = \count($order);
         $position = 0;
         while ($position < $count) {
             [$x, $y] = $vectors[$order[$position]];
-            $survives = $bestY === null || $y < $bestY;
+            $survives = $bestY === null || self::order($y, $bestY, $directions[1]) < 0;
             $end = $position;
-            while ($end < $count && $vectors[$order[$end]][0] == $x) {
-                if ($survives && $vectors[$order[$end]][1] == $y) {
+            while ($end < $count && self::order($vectors[$order[$end]][0], $x, $directions[0]) === 0) {
+                if ($survives && self::order($vectors[$order[$end]][1], $y, $directions[1]) === 0) {
                     $optimal[$order[$end]] = true;
                 }
                 $end++;
@@ -215,16 +223,31 @@ final class Pareto
     }
 
     /**
-     * Lexicographic, by value: `-0.0` equals `0`, as in Python's tuple comparison.
+     * Negative when `$a` is the better of two metrics on an axis, by exact value: an `int` and a
+     * `float` are compared as the numbers they are, and `-0.0` equals `0`.
+     *
+     * @param int|float $a
+     * @param int|float $b
+     */
+    private static function order($a, $b, bool $higherIsBetter): int
+    {
+        $comparison = JsonValue::compareNumbers($a, $b);
+        return $higherIsBetter ? -$comparison : $comparison;
+    }
+
+    /**
+     * Lexicographic over the axes, best first, by value: as Python's tuple comparison of oriented
+     * vectors.
      *
      * @param list<int|float> $left
      * @param list<int|float> $right
+     * @param list<bool>      $directions
      */
-    private static function compareVectors(array $left, array $right): int
+    private static function compareVectors(array $left, array $right, array $directions): int
     {
         foreach ($left as $index => $value) {
-            if ($value < $right[$index]) { return -1; }
-            if ($value > $right[$index]) { return 1; }
+            $order = self::order($value, $right[$index], $directions[$index]);
+            if ($order !== 0) { return $order; }
         }
         return 0;
     }
@@ -232,11 +255,12 @@ final class Pareto
     /**
      * @param list<int|float> $left
      * @param list<int|float> $right
+     * @param list<bool>      $directions
      */
-    private static function noLarger(array $left, array $right): bool
+    private static function noWorse(array $left, array $right, array $directions): bool
     {
         foreach ($left as $index => $value) {
-            if ($value > $right[$index]) { return false; }
+            if (self::order($value, $right[$index], $directions[$index]) > 0) { return false; }
         }
         return true;
     }

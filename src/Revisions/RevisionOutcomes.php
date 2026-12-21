@@ -31,21 +31,24 @@ final class RevisionOutcomes
      * The ledger events one revision's exceptions become; the root records none. O(n) for n
      * events, plus the digest over the document.
      *
-     * @param stdClass|array<string,mixed> $revision
+     * The revision passes the reader's guard before any event is derived, and each
+     * event id spells the admitted integer sequence.
+     *
+     * @param stdClass|array<string,mixed>|mixed $revision
      * @return list<OutcomeEvent>
-     * @throws PlanRevisionException `invalid_revision` when the document is not a revision
+     * @throws PlanRevisionException `invalid_revision` when the document is not a revision the
+     *     reader accepts, `invalid_event` when one of its events is not an event a revision carries
      */
     public static function revisionOutcomeEvents($revision, string $decisionId, int $recordedAt): array
     {
-        if (!JsonValue::isObject($revision) || JsonValue::get($revision, 'format') !== PlanRevision::FORMAT) {
-            throw new PlanRevisionException('invalid_revision', 'not a ' . PlanRevision::FORMAT . ' document');
-        }
-        $digest = PlanRevision::digest($revision);
+        $document = self::objectForm($revision);
+        $admitted = PlanRevision::admittedEvents($document);
+        $digest = PlanRevision::digest($document);
         $events = [];
-        foreach (JsonValue::get($revision, 'events') ?? [] as $event) {
+        foreach ($admitted as [$sequence, $event]) {
             $type = JsonValue::get($event, 'type');
             $events[] = new OutcomeEvent(
-                "{$decisionId}@{$digest}#" . JsonValue::get($event, 'sequence'),
+                "{$decisionId}@{$digest}#{$sequence}",
                 $decisionId,
                 self::eventType($type),
                 self::payload($type, $event),
@@ -79,6 +82,23 @@ final class RevisionOutcomes
             'placement_locked' => OutcomeEventType::OPERATOR_OVERRIDE,
             'placement_verified' => OutcomeEventType::PLACEMENT_VERIFIED,
         };
+    }
+
+    /**
+     * The object form the revision reader admits. An associative array is a revision decoded with
+     * `json_decode($text, true)`, which 1.13.0 accepted here; re-reading it as JSON keeps that
+     * input working without loosening the reader's own guard. Text that cannot be re-encoded is
+     * refused as `invalid_json`.
+     *
+     * @param mixed $revision
+     * @return mixed
+     */
+    private static function objectForm($revision)
+    {
+        if (!\is_array($revision) || JsonValue::isList($revision)) {
+            return $revision;
+        }
+        return PlanRevision::parse((string) \json_encode($revision, \JSON_PRESERVE_ZERO_FRACTION));
     }
 
     /**

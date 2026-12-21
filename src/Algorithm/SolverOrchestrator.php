@@ -121,7 +121,8 @@ final class SolverOrchestrator
                 [$solver,$orderName,$order]=$staged;
             }
             $stats=new SearchStats();
-            $budget=self::startBudget($deadline,$effortBudget,$stats,\array_sum(\array_slice($weights,$position)),$weights[$position]);
+            $startsLeft=\array_sum(\array_slice($weights,$position));
+            $budget=self::startBudget($deadline,$effortBudget,$stats,$startsLeft,self::runsUnsliced($solver)?$startsLeft:$weights[$position]);
             $startConfig=self::startConfig($orderName,$config);
             [$packed,$unpacked,$exhaustive,$reached,$dominantLattice]=$this->acrossContainers($solver,$order,$containers,$startConfig,$stats,$budget,$preloaded);
             [$wallReached,$effortReached]=self::limitsReached($reached,$budget->effortStopped(),$budget->remainingNs());
@@ -157,6 +158,15 @@ final class SolverOrchestrator
             if($dominantLattice&&$unpacked===[]&&$this->candidateScorer===null)break;
         }
         return $this->finishPortfolio($items,$containers,$deadline,$results,$records,$preloaded);
+    }
+
+    /**
+     * Whether a start runs on all the time left rather than its share of it, as Python's
+     * `_runs_unsliced`. The block solver's lattice is cheap in counted work and is often the whole answer, so it runs on all the time left rather than its share of it, and the starts after it share what it leaves. Under an effort budget every start already gets all that is left. O(1).
+     */
+    public static function runsUnsliced(object $solver):bool
+    {
+        return $solver->name()==='homogeneous_blocks';
     }
 
     /**
@@ -604,9 +614,18 @@ final class SolverOrchestrator
      * @param list<ItemInstance> $roundItems
      * @return list<mixed>
      */
-    private static function roundScore(SingleContainerSolution $one,array $roundItems,PackingConfig $config,ContainerSelector $selector):array
+    private static function roundScore(SingleContainerSolution $one,array $roundItems,PackingConfig $config,ContainerSelector $selector,bool $projectedCost=false):array
     {
         $container=$one->state->container;
+        if($projectedCost){
+            // The round keeps the trial whose container, opened as often as the
+            // round's items would need, costs least -- not the one that seated the most
+            // pieces. Eight cubes went into one box at 1000 where two at 100 held them.
+            $placed=max($one->state->placementCount(),1);
+            $containersNeeded=intdiv(count($roundItems)+$placed-1,$placed);
+            $leftover=BigInt::chunks(BigInt::subtract($container->innerDimensions->volumeString(),$one->state->usedVolume));
+            return [...BigInt::chunks(BigInt::multiply((string)$container->costMinor,(string)$containersNeeded)),-$one->state->placementCount(),$container->costMinor,...$leftover,StableSorter::textKey($container->id)];
+        }
         if(($config->objective==='shipping_cost'||$config->objective==='lowest_landed_cost')&&$config->dimensionalWeightDivisor!==null){
             $dimensional=$one->state->billedDimensionalWeight($config);
             $gross=$container->tareWeight->ticks+$one->state->payloadTicks;
@@ -682,6 +701,61 @@ final class SolverOrchestrator
         if($beam){
             return ContainerPlanBeam::acrossContainerPlans($this->bridge(),$solver,$items,$containers,$config,$stats,$deadline,$opened,$reached);
         }
+        $plan=$this->greedyPlan($solver,$items,$containers,$config,$stats,$deadline,$opened,$reached,false);
+        $selector=$this->containerSelector??new DefaultContainerSelector();
+        if($config->objective==='lowest_cost'&&$selector instanceof DefaultContainerSelector&&!$plan[3]&&!$deadline->expired()&&self::projectedCostCanBeat($plan[0],$containers)){
+            $projected=$this->greedyPlan($solver,$items,$containers,$config,$stats,$deadline,$opened,$reached,true);
+            if(!$projected[3]&&self::greedyScore($projected,$config)<self::greedyScore($plan,$config))$plan=$projected;
+        }
+        [$packed,$remaining,$exhaustive,$reached,$dominantLattice]=$plan;
+        $unpacked=[];$opened=self::openedByType($packed);
+        foreach($remaining as $i){
+            [$reason,$details]=$this->unpackedReason($i,$containers,$reached);
+            if($reason==='no_feasible_placement'&&$this->supportIsTheBlocker($i,$packed,$config))$reason='insufficient_support';
+            if($reason==='no_feasible_placement')$reason=self::limitReason($i,$containers,$opened,$config)??$reason;
+            $unpacked[]=new UnpackedItem($i,$reason,$details);
+        }
+        // `RawSolution::$exhaustive` is a hint for extension scorers, not a proof: the result's
+        // `optimal` status comes only from attaining the lower bound (`Packer::statedOptimality`).
+        $proven=$exhaustive&&!$reached&&$unpacked===[]&&count($packed)===1;
+        return [$packed,$unpacked,$proven,$reached,$dominantLattice];
+    }
+
+    /**
+     * Whether the projected-cost greedy plan could cost less than `$packed`: not when
+     * every type costs the same and none is made to measure, since the projected cost then orders
+     * trials as the pieces they seat do, nor when `$packed` already costs no more than the
+     * cheapest type. O(c + p).
+     *
+     * @param list<PackedContainer> $packed @param list<Container> $containers
+     */
+    private static function projectedCostCanBeat(array $packed,array $containers):bool
+    {
+        $costs=array_map(static fn(Container $c):int=>$c->costMinor,$containers);
+        $madeToMeasure=array_filter($containers,static fn(Container $c):bool=>$c->madeToMeasure!==null)!==[];
+        if(count(array_unique($costs))<2&&!$madeToMeasure)return false;
+        $spent='0';
+        foreach($packed as $one)$spent=BigInt::add($spent,(string)$one->container->costMinor);
+        return BigInt::compare($spent,(string)min($costs))>0;
+    }
+
+    /** @param array{0:list<PackedContainer>,1:list<ItemInstance>,2:bool,3:bool,4:bool} $plan */
+    private static function greedyScore(array $plan,PackingConfig $config):array
+    {
+        return ContainerPlanBeam::planScore(['packed'=>$plan[0]],$plan[1],$config);
+    }
+
+    /**
+     * The greedy container plan from `$opened`. Under `lowest_cost` the caller builds it twice,
+     * ranking rounds by pieces seated and then by projected cost, and keeps the cheaper:
+     * on 73 conformance requests each rule lost to the other somewhere, so keeping the better is
+     * never worse. That doubles container planning for this objective only: O(r * c) trials each.
+     *
+     * @param list<ItemInstance> $items @param list<Container> $containers
+     * @return array{0:list<PackedContainer>,1:list<ItemInstance>,2:bool,3:bool,4:bool}
+     */
+    private function greedyPlan(SingleContainerSolver $solver,array $items,array $containers,PackingConfig $config,SearchStats $stats,Deadline $deadline,array $opened,bool $reached,bool $projectedCost):array
+    {
         $remaining=$opened['remaining'];$packed=$opened['packed'];$exhaustive=$opened['exhaustive'];$dominantLattice=$opened['dominant'];
         $inventory=$opened['inventory'];$seq=$opened['sequences'];
         $maximum=$config->maxContainers??array_sum(array_map(static fn($c)=>$c->quantity??count($items),$containers));
@@ -696,7 +770,7 @@ final class SolverOrchestrator
                 catch(TimeLimitReached){$reached=true;break;}
                 if($one->timeLimitReached)$reached=true;
                 if($one->state->placementCount()===0){if($reached)break;continue;}
-                $candidateScore=self::roundScore($one,$remaining,$config,$selector);
+                $candidateScore=self::roundScore($one,$remaining,$config,$selector,$projectedCost);
                 if($bestScore===null||$candidateScore<$bestScore){$bestScore=$candidateScore;$best=$one;}
                 if($reached)break;
             }
@@ -710,17 +784,7 @@ final class SolverOrchestrator
             $remaining=array_values(array_filter($remaining,static fn($i)=>!isset($ids[$i->id()])));
             if($reached)break;
         }
-        $unpacked=[];$opened=self::openedByType($packed);
-        foreach($remaining as $i){
-            [$reason,$details]=$this->unpackedReason($i,$containers,$reached);
-            if($reason==='no_feasible_placement'&&$this->supportIsTheBlocker($i,$packed,$config))$reason='insufficient_support';
-            if($reason==='no_feasible_placement')$reason=self::limitReason($i,$containers,$opened,$config)??$reason;
-            $unpacked[]=new UnpackedItem($i,$reason,$details);
-        }
-        // `RawSolution::$exhaustive` is a hint for extension scorers, not a proof: the result's
-        // `optimal` status comes only from attaining the lower bound (`Packer::statedOptimality`).
-        $proven=$exhaustive&&!$reached&&$unpacked===[]&&count($packed)===1;
-        return [$packed,$unpacked,$proven,$reached,$dominantLattice];
+        return [$packed,$remaining,$exhaustive,$reached,$dominantLattice];
     }
 
     /**

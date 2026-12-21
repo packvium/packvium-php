@@ -149,6 +149,40 @@ final class RequestErrorTest extends TestCase
         }
     }
 
+    public static function testTheItemsHoldAtMostAMillionUnitsInAll(): void
+    {
+        RequestRules::totalItemUnits([999_999, 1]);
+        try {
+            RequestRules::totalItemUnits([600_000, 400_001, \PHP_INT_MAX]);
+            self::fail('a million and one units were admitted');
+        } catch (InvalidRequestException $error) {
+            self::assertSame(['above_maximum', '/items', 'must hold at most 1000000 units in all'],
+                [$error->reason(), $error->field(), $error->detail()]);
+        }
+    }
+
+    /**: a 2,000 mm cube with a divisor of one in mm and lb bills past 2^63 - 1 ticks. */
+    public static function testABilledWeightPastTheCeilingIsRefusedBeforeAnySolve(): void
+    {
+        $error = self::refusal(self::billed('2000', 'shipping_cost'), 'one large box');
+        self::assertSame(['above_maximum', '/containers', 'must bill at most 9223372036854775807 weight ticks in all across the containers the items can open'],
+            [$error->reason(), $error->field(), $error->detail()]);
+        ArrayCodec::pack(self::billed('1000', 'shipping_cost'));
+        ArrayCodec::pack(self::billed('2000', 'default'));
+    }
+
+    /** @return array<string,mixed> */
+    private static function billed(string $side, string $objective): array
+    {
+        $request = self::request();
+        $request['configuration'] = ['solver_profile' => 'fast', 'objective' => $objective,
+            'dimensional_weight_divisor' => 1, 'dimensional_weight_length_unit' => 'mm',
+            'dimensional_weight_weight_unit' => 'lb'];
+        $request['containers'][0]['quantity'] = 1;
+        $request['containers'][0]['inner_dimensions'] = ['length' => $side, 'width' => $side, 'height' => $side];
+        return $request;
+    }
+
     public static function testARequestThatIsNotAnObjectIsTheWrongType(): void
     {
         foreach (['a list' => [self::request()], 'a number' => 5, 'a string' => 'box'] as $name => $request) {

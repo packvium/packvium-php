@@ -35,60 +35,6 @@ final class Accounting
         }
     }
 
-    /**
-     * Participating `require_container_tag` rules, resolved from the request alone -- a second
-     * implementation of docs/POLICY-RULES.md, so a resolution bug shared with an engine cannot
-     * hide behind agreement with it.
-     *
-     * @param mixed $request @return list<mixed>
-     */
-    public static function containerTagRules($request): array
-    {
-        $policy = Json::get($request, 'policy');
-        if (!Json::isDict($policy)) {
-            return [];
-        }
-        $declared = Json::get($policy, 'rules');
-        if (!Json::isList($declared) || $declared === []) {
-            return [];
-        }
-        $asOf = Json::intInstance(Json::get($policy, 'as_of'));
-        if ($asOf === null) {
-            return [];
-        }
-        $shipment = Json::get($policy, 'shipment');
-        $shipment = Json::truthy($shipment) ? $shipment : [];
-        $latest = new Ordered();
-        foreach ($declared as $rule) {
-            if (!Json::isDict($rule) || !Json::has($rule, 'require_container_tag')) {
-                continue;
-            }
-            $appliesTo = Json::get($rule, 'applies_to');
-            $appliesTo = Json::truthy($appliesTo) ? $appliesTo : [];
-            if (!Json::isDict($appliesTo)) {
-                throw MalformedResult::shape('applies_to must be an object');
-            }
-            foreach ($appliesTo as $fact => $value) {
-                if (!Json::equals(Json::get($shipment, (string)$fact), $value)) {
-                    continue 2;
-                }
-            }
-            if (Json::compare(Json::get($rule, 'effective_at', 0), $asOf) > 0) {
-                continue;
-            }
-            $id = Json::get($rule, 'id');
-            $current = $latest->get($id);
-            $newer = $current === null || Json::compare(
-                [Json::get($rule, 'effective_at', 0), Json::get($rule, 'version', 0)],
-                [Json::get($current, 'effective_at', 0), Json::get($current, 'version', 0)]
-            ) > 0;
-            if ($newer) {
-                $latest->set($id, $rule);
-            }
-        }
-        return $latest->values();
-    }
-
     /** @param mixed $result @param list<ResultIssue> $issues */
     public static function checkAccounting($result, Context $context, array &$issues): void
     {
