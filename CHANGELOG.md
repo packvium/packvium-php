@@ -4,6 +4,25 @@ What changed in `packvium/packvium` on Packagist, release by release. The format
 [Keep a Changelog](https://keepachangelog.com/1.1.0/) and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.14.1]
+
+Fixes found in 1.14.0 and earlier code. No API change.
+
+### Fixed
+
+- Loads of one item type use fewer or cheaper boxes where a regular lattice leaves room.
+- An item turned no taller than its `nesting_height` no longer crashes the solver.
+- A `lowest_cost` plan cut by a limit is reported as cut.
+- `quality` over thousands of box types stays within PHP's default memory limit.
+- A decimal with a very long fraction is read exactly.
+
+### Changed
+
+- `validate` also reports `gross_weight_mismatch` and `duplicate_container_id`.
+- Axles that are not one front and one rear axle inside the container are refused.
+- A fraction written as a JSON number inside a measure, `{"value": 1.5}`, is refused. Write
+  `"1.5"`.
+
 ## [1.14.0]
 
 Numeric guards, one reading of every request, and cheaper `lowest_cost` answers.

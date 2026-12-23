@@ -60,6 +60,17 @@ final class FixedPlacementTest extends TestCase
         self::assertSame(['cube#1'], array_map(static fn(array $p): string => $p['item_id'], $result['containers'][0]['placements']));
     }
 
+    public static function testARequestWhoseEveryItemIsFixedLeavesTheSearchNothingToDo(): void
+    {
+        foreach (['fast', 'balanced', 'quality'] as $profile) {
+            $result = ArrayCodec::pack(self::request([self::cube(2)], null, [self::fixed(), self::fixed('100')], ['solver_profile' => $profile]));
+            self::assertContains($result['status'], ['feasible', 'optimal'], $profile);
+            self::assertSame([], $result['unpacked_items'], $profile);
+            self::assertCount(1, $result['containers'], $profile);
+            self::assertCount(2, self::fixedRows($result), $profile);
+        }
+    }
+
     public static function testAFixedContainerSurvivesASearchThatRunsOutOfEffort(): void
     {
         $result = ArrayCodec::pack(self::request([self::cube(40)], [self::box(20)], [self::fixed(), self::fixed('0', '0', '0', 2)],

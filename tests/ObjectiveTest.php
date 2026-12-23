@@ -266,6 +266,29 @@ final class ObjectiveTest extends TestCase
         }
     }
 
+    public static function testACheaperPlanABudgetLeavesUnfinishedIsNeverDroppedInSilence(): void
+    {
+        // Every budget either finds the cheaper plan or says a larger one could change the answer.
+        $request = [
+            'units' => ['length' => 'mm'],
+            'configuration' => ['solver_profile' => 'fast', 'objective' => 'lowest_cost', 'time_limit_ms' => 60000, 'solvers' => ['extreme_points']],
+            'items' => [['id' => 'cube', 'quantity' => 8, 'dimensions' => ['length' => '100', 'width' => '100', 'height' => '100']]],
+            'containers' => [
+                ['id' => 'dear', 'cost_minor' => 1000, 'inner_dimensions' => ['length' => '200', 'width' => '200', 'height' => '200']],
+                ['id' => 'cheap', 'cost_minor' => 100, 'inner_dimensions' => ['length' => '200', 'width' => '200', 'height' => '100']],
+            ],
+        ];
+        $seen = [];
+        for ($budget = 8; $budget < 200; ++$budget) {
+            $request['configuration']['effort_budget'] = ['max_candidates_evaluated' => $budget];
+            $result = \Packvium\Serialization\ArrayCodec::pack($request);
+            $best = array_column($result['containers'], 'container_type') === ['cheap', 'cheap'];
+            self::assertTrue($best || $result['termination']['any_start_truncated'], "budget {$budget}");
+            $seen[(int)$best] = true;
+        }
+        self::assertCount(2, $seen);
+    }
+
     public static function testTheDefaultObjectiveNameReproducesTodaysRankingExactly(): void
     {
         $items = [Support::item('cube', 100, 100, 100, ['quantity' => 8])];

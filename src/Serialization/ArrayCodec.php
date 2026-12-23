@@ -318,9 +318,16 @@ final class ArrayCodec
             }
             $seen[$catalogId]=true;
             foreach(['version'=>1,'effective_at'=>0,'resolved_at'=>0] as $field=>$minimum){
-                if(!is_int($reference[$field])||$reference[$field]<$minimum){
+                $value=$reference[$field];
+                // A JSON integer past PHP_INT_MAX is decoded as a float, which no engine could echo.
+                if(is_float($value)&&is_finite($value)&&$value>=(float)PHP_INT_MAX){
+                    throw new InvalidArgumentException("catalog_versions_used[{$index}].{$field} must be <= ".PHP_INT_MAX);
+                }
+                $value=is_int($value)?$value:JsonValue::integer($value);
+                if($value===null||$value<$minimum){
                     throw new InvalidArgumentException("catalog_versions_used[{$index}].{$field} must be >= {$minimum}");
                 }
+                $reference[$field]=$value;
             }
             $references[]=$reference;
         }

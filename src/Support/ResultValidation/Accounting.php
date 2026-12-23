@@ -229,17 +229,30 @@ final class Accounting
             $issues[] = new ResultIssue('invalid_proven_reason', "{$itemId}: no participating policy rule rules it out of every container");
             return;
         }
-        $details = Json::get($unpacked, 'details');
-        $cited = Json::truthy($details)
-            ? \implode(' ', \array_map(static function ($detail): string { return Json::text($detail, 'details'); }, Json::items($details, 'details')))
-            : '';
-        foreach ($blocking as $rule) {
-            $name = PyFormat::str(Json::at($rule, 'id')) . '@' . PyFormat::str(Json::at($rule, 'version'));
-            if (\strpos($cited, $name) !== false) {
-                return;
+        $value = Json::get($unpacked, 'details');
+        $details = Json::truthy($value)
+            ? \array_map(static function ($detail): string { return Json::text($detail, 'details'); }, Json::items($value, 'details'))
+            : [];
+        foreach ($details as $detail) {
+            foreach ($blocking as $rule) {
+                if (self::cites($detail, $rule)) {
+                    return;
+                }
             }
         }
-        $issues[] = new ResultIssue('invalid_proven_reason', "{$itemId}: cites " . PyFormat::stringRepr($cited) . ', which names no rule that actually blocks it');
+        $issues[] = new ResultIssue('invalid_proven_reason', "{$itemId}: cites " . PyFormat::stringRepr(\implode(' ', $details)) . ', which names no rule that actually blocks it');
+    }
+
+    /**
+     * Whether a `policy_rule` detail names this rule. The engines write `<id>@<version>: <why>`,
+     * and only the whole citation counts: `not-cold@1` and `cold@12` do not name `cold@1`.
+     *
+     * @param mixed $rule
+     */
+    private static function cites(string $detail, $rule): bool
+    {
+        $citation = PyFormat::str(Json::at($rule, 'id')) . '@' . PyFormat::str(Json::at($rule, 'version'));
+        return $detail === $citation || \strncmp($detail, $citation . ':', \strlen($citation) + 1) === 0;
     }
 
     /** @param mixed $proof @param mixed $reason @param list<ResultIssue> $issues */

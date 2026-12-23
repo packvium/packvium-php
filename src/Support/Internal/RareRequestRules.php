@@ -99,6 +99,38 @@ final class RareRequestRules
     }
 
     /**
+     * The front and the rear axle, in that order, on the container's own length. Run last of the
+     * container fields, so an existing error always wins. O(1).
+     *
+     * @param stdClass|array<array-key,mixed> $container
+     * @param mixed $raw
+     */
+    public static function axles(\Closure $call, $container, $raw, string $where, string $unit): void
+    {
+        $field = "{$where}/axles";
+        $axles = $call('listAt', $raw, $field);
+        if (\count($axles) !== 2) {
+            throw $call('refuse', 'invalid_value', $field, 'must list exactly the front and the rear axle');
+        }
+        foreach ($axles as $index => $entry) {
+            $at = "{$field}/{$index}";
+            $axle = $call('objectAt', $entry, $at);
+            $call('measure', $call('required', $axle, 'position', $at), "{$at}/position", Length::class, $unit);
+            $call('optionalMeasure', $axle, 'max_load', $at, Weight::class, RequestRules::WEIGHT_UNIT);
+        }
+        [$front, $rear] = \array_map(static function ($axle) use ($unit): int {
+            return MeasureReading::ticks(JsonValue::get($axle, 'position'), Length::class, $unit);
+        }, $axles);
+        if ($front >= $rear) {
+            throw $call('refuse', 'invalid_value', $field, 'must place the front axle nearer the origin than the rear axle');
+        }
+        [$length] = $call('sideTicks', JsonValue::get($container, 'inner_dimensions'), $unit);
+        if ($rear > $length) {
+            throw $call('refuse', 'invalid_value', $field, 'must lie within inner_dimensions length');
+        }
+    }
+
+    /**
      * The bag's own shape top to bottom -- kind, unknown keys, a gusseted bag's
      * gussets and orientation (1.10) -- then every container field a bag refuses, in
      * the order of `BAG_EXCLUSIONS`. O(1).

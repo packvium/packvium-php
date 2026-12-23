@@ -41,18 +41,60 @@ final readonly class OutcomeEvent
      * and a float as a float, and two numbers are one value when their exact values are equal
      * (`equals()`), so an event stored at 1.13.0 with a real score reloads unchanged and nothing
      * is rounded, clamped or refused for its size (the owner's decision of 2026-12-19).
-     * O(fields).
+     * A NaN at any depth is refused: it equals nothing, itself included, so no redelivery of the
+     * event could ever match. O(payload).
      *
      * @param array<array-key,mixed> $payload
      * @return array<string,mixed>
      */
     private static function admitted(array $payload): array
     {
+        $names = \array_map('strval', \array_keys($payload));
+        \usort($names, 'strcmp');
+        foreach ($names as $name) {
+            if (self::holdsNan($payload[$name])) {
+                throw new \InvalidArgumentException('payload field ' . PyFormat::stringRepr($name) . ' is not a number');
+            }
+        }
         $admitted = [];
         foreach ($payload as $name => $value) {
-            $admitted[(string) $name] = JsonValue::integer($value) ?? $value;
+            $admitted[(string) $name] = self::admittedValue($value);
         }
         return $admitted;
+    }
+
+    private static function holdsNan(mixed $value): bool
+    {
+        if (\is_float($value)) {
+            return \is_nan($value);
+        }
+        if ($value instanceof \stdClass) {
+            $value = (array) $value;
+        }
+        if (!\is_array($value)) {
+            return false;
+        }
+        foreach ($value as $entry) {
+            if (self::holdsNan($entry)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * One payload value. Arrays are copied by PHP itself; a `stdClass` is rebuilt, because the
+     * caller keeps the one it passed and changing it must not rewrite a recorded event.
+     */
+    private static function admittedValue(mixed $value): mixed
+    {
+        if ($value instanceof \stdClass) {
+            return (object) \array_map([self::class, 'admittedValue'], (array) $value);
+        }
+        if (\is_array($value)) {
+            return \array_map([self::class, 'admittedValue'], $value);
+        }
+        return JsonValue::integer($value) ?? $value;
     }
 
     /**
@@ -119,6 +161,9 @@ final readonly class OutcomeEvent
     /** Object members sorted by name at every depth, so key order cannot make two equal payloads differ. */
     private static function normalised(mixed $value): mixed
     {
+        if ($value instanceof \stdClass) {
+            $value = (array) $value;
+        }
         if (!\is_array($value)) {
             return $value;
         }

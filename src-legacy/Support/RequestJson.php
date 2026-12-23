@@ -31,9 +31,10 @@ final class RequestJson
 
     /**
      * Such a run when it is a whole integer literal: skipping strings, starting at the first
-     * digit (or its sign) and not followed by a fraction or exponent. Possessive, so linear.
+     * digit (or its sign), not inside a fraction or exponent and not followed by one.
+     * Possessive, so linear.
      */
-    private const LONG_INTEGER_LITERAL = '/"(?:[^"\\\\]++|\\\\.)*+"(*SKIP)(*FAIL)|(?<![0-9])(-?)[0-9]{309,}+(?![.eE])/';
+    private const LONG_INTEGER_LITERAL = '/"(?:[^"\\\\]++|\\\\.)*+"(*SKIP)(*FAIL)|(?<![0-9.eE+-])(-?)[0-9]{309,}+(?![.eE])/';
 
     /**
      * An object whose first key is "0", spelled plainly or escaped, which an associative decode
@@ -113,14 +114,10 @@ final class RequestJson
         return $found === 1;
     }
 
-    /**
-     * The request fields the schema types as lists, at whatever depth they sit. `axles` is left
-     * out: no engine's request rules check its shape yet, and an object there would reach the
-     * codec as a PHP type error rather than a refusal.
-     */
+    /** The request fields the schema types as lists, at whatever depth they sit. */
     private const LIST_FIELDS = [
         'accepts_stacking_groups' => true, 'access_directions' => true, 'additional_boxes' => true,
-        'allowed_rotations' => true, 'catalog_versions_used' => true,
+        'allowed_rotations' => true, 'axles' => true, 'catalog_versions_used' => true,
         'containers' => true, 'eligible_container_tags' => true, 'fixed_placements' => true,
         'hull_vertices' => true, 'incompatible_tags' => true, 'items' => true, 'obstacles' => true,
         'prices_minor' => true, 'rules' => true, 'solvers' => true, 'tags' => true,

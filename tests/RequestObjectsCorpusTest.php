@@ -33,6 +33,7 @@ final class RequestObjectsCorpusTest extends TestCase
     private const SEED_CAST = 'an int seed cannot hold it, and the codec\'s cast makes it another integer';
     private const INT_CAST = 'an int quantity cannot hold it, and the codec\'s cast makes it another integer';
     private const FLOAT_MEASURE = 'past PHP_INT_MAX json_decode makes it a float, which a measure refuses as input';
+    private const FRACTION_AS_NUMBER = 'a measure object holds ticks; that the fraction came as a JSON number is seen by the JSON path alone';
     private const INDEX_KEYED = 'decoded as arrays the object {"0": ...} is the list it spells; only RequestJson tells them apart';
     private const OUTPUT = 'the output units are arguments of the result\'s serializer, not part of the objects packed';
     private const UNITS = 'the request\'s length unit is an argument of each measure, not an object packed';
@@ -67,6 +68,8 @@ final class RequestObjectsCorpusTest extends TestCase
         'item.dimensions.length=-(2^64+1)' => self::FLOAT_MEASURE,
         'item.dimensions.length=10^308' => self::FLOAT_MEASURE,
         'item.dimensions.length=-10^308' => self::FLOAT_MEASURE,
+        'item-side-fraction-inside-a-measure-object' => self::FRACTION_AS_NUMBER,
+        'item-weight-fraction-inside-a-measure-object' => self::FRACTION_AS_NUMBER,
         'obstacle-origin-false' => 'ArrayCodec::point takes an array, not a boolean',
         'obstacle-origin-zero' => 'ArrayCodec::point takes an array, not a number',
         'obstacle-origin-nonempty-list' => 'the private codec reads a coordinate list as a different, valid Point at the origin',
@@ -91,6 +94,14 @@ final class RequestObjectsCorpusTest extends TestCase
         'item-side-missing' => 'Dimensions requires all three sides',
         'container-made-to-measure-minimum-missing' => 'MadeToMeasure requires a minimum',
         'container-made-to-measure-increment-missing' => 'MadeToMeasure requires an increment',
+        'axles-not-list' => 'a Container holds its axles as a pair of Axle',
+        'axles-empty' => 'a Container holds its axles as a pair of Axle',
+        'axles-one' => 'a Container holds its axles as a pair of Axle',
+        'axles-three' => 'a Container holds its axles as a pair of Axle',
+        'axles-entry-not-object' => 'an axle that is not an object is not an Axle',
+        'axles-position-missing' => 'Axle requires a position',
+        'axles-position-null' => 'Axle requires a position',
+        'axles-position-not-measure' => 'a list is no Length, so no Axle can be built from it',
         'container-pallet-overhang-limit-not-object' => 'a limit that is not an object is not an OverhangLimit',
         'container-pallet-overhang-limit-length-missing' => 'OverhangLimit requires a length',
         'container-pallet-overhang-limit-width-missing' => 'OverhangLimit requires a width',
@@ -255,7 +266,7 @@ final class RequestObjectsCorpusTest extends TestCase
     ];
 
     /** Pinned, so the skip set cannot grow without this line changing too. */
-    private const SKIPPED = 192;
+    private const SKIPPED = 202;
 
     public static function testTheSkipSetIsPinnedAndNamesOnlyCorpusCases(): void
     {

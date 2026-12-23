@@ -111,6 +111,8 @@ final class RequestErrorTest extends TestCase
                 'wrong_type', '/items/0/weight', 'must be a measure'],
             'measure without a value' => [static function (array &$r): void { $r['items'][0]['weight'] = ['unit' => 'kg']; },
                 'wrong_type', '/items/0/weight', 'must be a measure'],
+            'measure value a fraction' => [static function (array &$r): void { $r['items'][0]['weight'] = ['value' => 1.5]; },
+                'wrong_type', '/items/0/weight', 'must be a measure'],
             'measure value null' => [static function (array &$r): void { $r['items'][0]['weight'] = ['value' => null]; },
                 'wrong_type', '/items/0/weight', 'must be a measure'],
             'outer side missing' => [static function (array &$r): void { $r['containers'][0]['outer_dimensions'] = ['length' => '1', 'width' => '1']; },
@@ -199,12 +201,33 @@ final class RequestErrorTest extends TestCase
         $request['items'][0]['tag_limits'] = [];
         $request['containers'][0]['tag_limits'] = [];
         $request['units'] = [];
-        // Measures the reference reads too: an integral float, an object with no unit, and an
-        // object whose value is a boolean or a fractional float.
+        // Measures the reference reads too: an integral float, an object with no unit, and a
+        // fraction written as text.
         $request['items'][0]['dimensions'] = ['length' => '100', 'width' => ['value' => '100'], 'height' => ['value' => 100.0, 'unit' => 'mm']];
-        $request['items'][0]['max_top_load'] = ['value' => true, 'unit' => 'kg'];
-        $request['items'][0]['nesting_height'] = ['value' => 0.5];
+        $request['items'][0]['max_top_load'] = ['value' => '1.5', 'unit' => 'kg'];
+        $request['items'][0]['nesting_height'] = ['value' => '0.5'];
         self::assertContains(ArrayCodec::pack($request)['status'], ['feasible', 'optimal']);
+    }
+
+    public static function testAMeasureObjectDoesNotHoldABoolean(): void
+    {
+        $request = self::request();
+        $request['items'][0]['weight'] = ['value' => true];
+        try {
+            RequestRules::check($request);
+            self::assertTrue(false, 'a boolean is not a measure');
+        } catch (InvalidRequestException $error) {
+            self::assertSame('invalid_request: /items/0/weight: must be a measure', $error->getMessage());
+        }
+    }
+
+    public static function testAVolumetricDivisorNoObjectiveReadsIsAdmitted(): void
+    {
+        foreach ([[], ['objective' => null]] as $extra) {
+            $request = self::request();
+            $request['configuration'] = ['dimensional_weight_divisor' => 5000] + $extra;
+            self::assertTrue(ArrayCodec::pack($request)['complete']);
+        }
     }
 
     public static function testAnIntegralFloatPassesTheRulesAsTheIntegerItIs(): void

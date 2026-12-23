@@ -54,7 +54,7 @@ final class Spec
             $spec->id = Json::text($id, 'an item id');
             $spec->dimensions = Units::dimensions(Json::at($raw, 'dimensions'), $unit);
             $spec->weight = Units::toTicks(Json::field($raw, 'weight', 0), 'g', Units::WEIGHT);
-            $spec->quantity = Json::field($raw, 'quantity', 1);
+            $spec->quantity = Json::wholeField($raw, 'quantity', 1, $where);
             $spec->allowedRotations = $rotations;
             $spec->stackable = $stackable;
             $spec->mustBeOnFloor = $mustBeOnFloor;
@@ -62,12 +62,12 @@ final class Spec
             $spec->minimumSupportRatio = Units::ratioOf(Json::field($raw, 'minimum_support_ratio', 0));
             $spec->tags = self::tagSet(Json::field($raw, 'tags', []), 'tags');
             $spec->eligibleContainerTags = self::tagSet(Json::field($raw, 'eligible_container_tags', []), 'eligible_container_tags');
-            $spec->maxStackedItems = Json::optionalInt(Json::get($raw, 'max_stacked_items'), 'max_stacked_items');
+            $spec->maxStackedItems = Json::wholeField($raw, 'max_stacked_items', null, $where);
             $spec->groundContactRule = Json::get($raw, 'ground_contact_rule');
             $spec->nestingHeight = self::measured($raw, 'nesting_height', $unit, Units::LENGTH);
             $spec->incompatibleTags = self::tagSet(Json::field($raw, 'incompatible_tags', []), 'incompatible_tags');
-            $spec->stopIndex = Json::optionalInt(Json::get($raw, 'stop_index'), 'stop_index');
-            $spec->value = Json::get($raw, 'value');
+            $spec->stopIndex = Json::wholeField($raw, 'stop_index', null, $where);
+            $spec->value = Json::wholeField($raw, 'value', null, $where);
             $spec->shapeType = Json::get($raw, 'shape_type', 'rigid_cuboid');
             $spec->hullVertices = self::hull($raw, $unit);
             $ratio = Json::get($raw, 'compression_ratio');
@@ -100,10 +100,10 @@ final class Spec
             $spec->accessDirections = self::accessDirections($raw);
             $outer = Json::get($raw, 'outer_dimensions');
             $spec->outer = $outer === null ? null : Units::dimensions($outer, $unit);
-            $spec->costMinor = Json::int(Json::field($raw, 'cost_minor', 0), 'cost_minor');
+            $spec->costMinor = Json::wholeField($raw, 'cost_minor', 0, 'container');
             $spec->maxPayload = self::measured($raw, 'max_payload', 'g', Units::WEIGHT);
-            $spec->maxItems = Json::optionalInt(Json::get($raw, 'max_items'), 'max_items');
-            $spec->quantity = Json::optionalInt(Json::get($raw, 'quantity'), 'quantity');
+            $spec->maxItems = Json::wholeField($raw, 'max_items', null, 'container');
+            $spec->quantity = Json::wholeField($raw, 'quantity', null, 'container');
             $spec->obstacles = self::obstacles($raw, $unit);
             $spec->tags = self::tagSet(Json::field($raw, 'tags', []), 'tags');
             $spec->tagLimits = self::tagLimits($raw);

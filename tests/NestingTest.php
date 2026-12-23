@@ -9,8 +9,11 @@ use Packvium\Domain\Nesting;
 use Packvium\Domain\Placement;
 use Packvium\Domain\Point;
 use Packvium\Domain\Rotation;
+use Packvium\Serialization\ArrayCodec;
 use Packvium\Unit\Length;
 use Packvium\Unit\Weight;
+
+use function Packvium\Validation\validate;
 
 /**
  * Nesting overlap accounting, checked against hand-computed values.
@@ -70,5 +73,37 @@ final class NestingTest extends TestCase
         $a = self::placement(0, 0, 0, 100);
         $b = self::placement(100, 0, 0, 100);
         self::assertSame((string)(2 * 100 ** 3), Nesting::usedVolume([$a, $b]));
+    }
+
+    public static function testAnItemTurnedShorterThanItsNestingHeightIsNeverPlacedBelowTheFloor(): void
+    {
+        $crate = ['id' => 'crate', 'quantity' => 2, 'dimensions' => ['length' => '279.4', 'width' => '76.2', 'height' => '228.6'], 'nesting_height' => '152.4'];
+        $tray = ['id' => 'tray', 'dimensions' => ['length' => '152.4', 'width' => '228.6', 'height' => '177.8'], 'nesting_height' => '50.8'];
+        self::assertPacksValidly([$crate, $tray], ['length' => '508', 'width' => '558.8', 'height' => '381']);
+    }
+
+    /** The lattice sizes its columns per orientation, including the ones too low to sink into. */
+    public static function testALatticeOfItemsTurnedNoTallerThanTheirNestingHeightStacksThemPlainly(): void
+    {
+        // Turned to stand 10 tall: below a nesting height of 15, and exactly one of 10.
+        foreach (['15', '10'] as $nesting) {
+            self::assertPacksValidly(
+                [['id' => 'a', 'quantity' => 3, 'dimensions' => ['length' => '30', 'width' => '10', 'height' => '20'], 'nesting_height' => $nesting]],
+                ['length' => '40', 'width' => '30', 'height' => '40'],
+            );
+        }
+        self::assertPacksValidly(
+            [['id' => 'crate', 'quantity' => 2, 'dimensions' => ['length' => '279.4', 'width' => '76.2', 'height' => '228.6'], 'nesting_height' => '152.4']],
+            ['length' => '508', 'width' => '558.8', 'height' => '381'],
+        );
+    }
+
+    /** @param list<array<string,mixed>> $items @param array<string,string> $inner */
+    private static function assertPacksValidly(array $items, array $inner): void
+    {
+        $request = ['units' => ['length' => 'mm'], 'items' => $items, 'containers' => [['id' => 'box', 'inner_dimensions' => $inner]]];
+        $result = ArrayCodec::pack($request);
+        self::assertSame([], $result['unpacked_items']);
+        self::assertSame([], validate($request, $result));
     }
 }

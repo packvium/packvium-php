@@ -87,6 +87,7 @@ final class RequestJsonTest extends TestCase
             ['/items/0/tags', \sprintf($request, ',"tags":{ "0" : "x"}', '')],
             ['/items/0/accepts_stacking_groups', \sprintf($request, ',"accepts_stacking_groups":{"\u0030":"A"}', '')],
             ['/containers/0/access_directions', \sprintf($request, '', ',"access_directions":{"0":"+x","1":"-x"}')],
+            ['/containers/0/axles', \sprintf($request, '', ',"axles":{"0":{"position":"0"},"1":{"position":"50"}}')],
             ['/items', '{"items":{"0":' . \sprintf($item, '') . '},"containers":[]}'],
         ] as [$field, $json]) {
             self::assertThrowsMatching(InvalidRequestException::class, "invalid_request: {$field}: must be a list",
@@ -125,6 +126,13 @@ final class RequestJsonTest extends TestCase
         self::assertSame(\INF, $decoded[2]);
         self::assertSame(\INF, $decoded[3]);
         self::assertSame(-1e308, $decoded[4]);
+    }
+
+    public static function testALongFractionOrExponentKeepsItsValue(): void
+    {
+        $zeros = \str_repeat('0', 400);
+        $decoded = RequestJson::decode("[0.9{$zeros},-0.9{$zeros},9e-{$zeros}1,9e+{$zeros}1,9E{$zeros}1]");
+        self::assertSame([0.9, -0.9, 0.9, 90.0, 90.0], $decoded);
     }
 
     public static function testAScanThePatternEngineGivesUpOnIsAnErrorNotAnUnscannedRequest(): void
