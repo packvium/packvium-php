@@ -24,6 +24,35 @@ final class OutcomeLedgerTest extends TestCase
             ['carton_id' => $carton, 'catalog_version' => 1], $at, $supersedes);
     }
 
+    private static function scored(mixed $score): OutcomeEvent
+    {
+        return new OutcomeEvent('e1', 'd1', OutcomeEventType::ALTERNATIVE_CHOSEN,
+            ['alternative_index' => 0, 'objective_score' => $score], 1);
+    }
+
+    public static function testANanIsRefusedAtAnyDepthAndAnInfinityIsANumber(): void
+    {
+        foreach ([NAN, [1, NAN], (object) ['a' => [NAN]]] as $score) {
+            try {
+                self::scored($score);
+                self::assertTrue(false, 'a NaN must be refused');
+            } catch (\InvalidArgumentException $error) {
+                self::assertSame("payload field 'objective_score' is not a number", $error->getMessage());
+            }
+        }
+        self::assertSame(INF, self::scored(INF)->payload['objective_score']);
+    }
+
+    public static function testNestedValuesAreCopiedAndReadLikeTopLevelNumbers(): void
+    {
+        $nested = (object) ['deep' => [2.0]];
+        $event = self::scored([-0.0, $nested]);
+        $nested->deep[] = 4;
+        self::assertSame(0, $event->payload['objective_score'][0]);
+        self::assertSame([2], $event->payload['objective_score'][1]->deep);
+        self::assertTrue($event->equals(self::scored([0, (object) ['deep' => [2]]])));
+    }
+
     /**
      * @param list<OutcomeEvent> $events
      * @return list<string>

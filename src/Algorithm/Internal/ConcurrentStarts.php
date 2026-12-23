@@ -22,9 +22,9 @@ final class ConcurrentStarts
      *
      * The first start always runs in-process, exactly as `solveSequential` would
      * run it: `starts()` always places the order-insensitive lattice first when it
-     * is eligible at all, so the grid short-circuit below can only ever
+     * is eligible at all, so the lattice exit below can only ever
      * fire on this one start, and running it in-process first keeps that
-     * short-circuit -- and every sequential-mode test that depends on it --
+     * exit -- and every sequential-mode test that depends on it --
      * byte-for-byte unchanged.
      *
      * Every remaining start is forked, bound to one shared absolute deadline
@@ -47,7 +47,7 @@ final class ConcurrentStarts
      * parent instead of losing it -- correctness never depends on the fork
      * succeeding, only on whether that start gets the speed-up.
      */
-    public static function solveConcurrent(\Closure $call,?CandidateScorer $candidateScorer,array $items,array $containers,PackingConfig $config,Deadline $deadline,array $starts,?EffortBudget $effortBudget,array $preloaded=[]):PortfolioRun
+    public static function solveConcurrent(\Closure $call,?CandidateScorer $candidateScorer,array $items,array $containers,PackingConfig $config,Deadline $deadline,array $starts,?EffortBudget $effortBudget,array $preloaded=[],?array $objectiveBound=null,?array $cutBlocks=null):PortfolioRun
     {
         $records=array_map(
             static fn(array $start):StartRecord=>new StartRecord($start[0]->name().':'.$start[1],false,false,false),
@@ -66,14 +66,17 @@ final class ConcurrentStarts
         $results[0]=new RawSolution($id0,$packed0,$unpacked0,$stats0,$wallReached0,$effortReached0,$exhaustive0);
         $records[0]=new StartRecord($id0,true,!$reached0,$reached0);
 
-        // Same correction as the sequential path: only a genuine lattice
-        // construction is provably no worse than what remains, never a GridSolver
-        // delegate result -- see `solveSequential`'s identical check for the full
-        // rationale.
-        $shortCircuit=$dominantLattice0&&$unpacked0===[]&&$candidateScorer===null;
         $remaining=array_slice($starts,1,null,true);
+        // The sequential path's rule: see `solveSequential`.
+        if($dominantLattice0&&$unpacked0===[]&&$candidateScorer===null){
+            $remaining=[];
+            if(!$call('latticeSettles',$results[0],$config,$objectiveBound)){
+                [$starts,$records]=$call('withCutBlocks',$starts,$records,$cutBlocks);
+                $remaining=array_filter($starts,static fn(array $start):bool=>$call('isAddedBlockStart',$start[0]));
+            }
+        }
 
-        if($remaining!==[]&&!$shortCircuit&&!$deadline->expired()){
+        if($remaining!==[]&&!$deadline->expired()){
             $absoluteDeadlineNs=hrtime(true)+$deadline->remainingNs();
             $workerCount=max(1,min($config->parallelStarts,count($remaining)));
             foreach(array_chunk($remaining,$workerCount,true) as $batch){
@@ -122,7 +125,7 @@ final class ConcurrentStarts
         }
 
         $results=array_values(array_filter($results,static fn($result):bool=>$result!==null));
-        return $call('finishPortfolio',$items,$containers,$deadline,$results,$records,$preloaded);
+        return $call('finishPortfolio',$items,$containers,$config,$deadline,$results,$records,$preloaded);
     }
 
     /** Fallback body for one start when `pcntl_fork()` itself fails -- runs synchronously, in the parent. */

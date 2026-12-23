@@ -12,8 +12,8 @@ final readonly class SingleContainerSolution
      *   `ExtremePointSolver` when a specific container disqualifies the lattice (obstacles,
      *   tags, axles, stack density, ground-contact rules, mixed item types when the caller
      *   names "grid" explicitly via `config->solvers`) -- the delegated result is an
-     *   ordinary beam-search answer, not the provably-dominant one 's portfolio
-     *   short-circuit assumes.
+     *   ordinary beam-search answer whose completion depends on the budget, so 's
+     *   portfolio exit must not read it as a lattice.
      */
     public function __construct(public ContainerState $state,public array $unpacked,public bool $exhaustive=false,public bool $timeLimitReached=false,public bool $dominantLattice=false){}
 }

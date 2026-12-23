@@ -74,6 +74,36 @@ final class ResultValidationEdgesTest extends TestCase
         );
     }
 
+    public static function testOnlyTheWholeCitationNamesAPolicyRule(): void
+    {
+        $request = [
+            'units' => ['length' => 'mm'],
+            'policy' => ['as_of' => self::AS_OF, 'rules' => [[
+                'id' => 'cold-chain', 'version' => 1, 'effective_at' => self::AS_OF, 'priority' => 10,
+                'require_container_tag' => ['item_tag' => 'food', 'container_tag' => 'reefer'],
+            ]]],
+            'items' => [['id' => 'carton', 'tags' => ['food'], 'dimensions' => ['length' => '100', 'width' => '100', 'height' => '100']]],
+            'containers' => [['id' => 'pallet', 'inner_dimensions' => ['length' => '300', 'width' => '300', 'height' => '300']]],
+        ];
+        $result = ArrayCodec::pack($request);
+        foreach (['cold-chain@1', 'cold-chain@1: reefer only'] as $citation) {
+            $result['unpacked_items'][0]['details'] = [$citation];
+            self::assertSame([], validate($request, $result));
+        }
+        $result['unpacked_items'][0]['details'] = [];
+        self::assertIssues(
+            ["invalid_proven_reason: carton#1: cites '', which names no rule that actually blocks it"],
+            $request, $result,
+        );
+        foreach (['not-cold-chain@1: a longer id', 'cold-chain@12: a longer version'] as $citation) {
+            $result['unpacked_items'][0]['details'] = [$citation];
+            self::assertIssues(
+                ["invalid_proven_reason: carton#1: cites '{$citation}', which names no rule that actually blocks it"],
+                $request, $result,
+            );
+        }
+    }
+
     public static function testAnInfeasibleStatusWithEveryRejectionProvenIsValid(): void
     {
         $result = ArrayCodec::pack(self::OVERSIZED);

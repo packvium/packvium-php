@@ -25,7 +25,12 @@ final class ContainerPlanBeam
     {
         // Numbered per container type, as the greedy path and every other engine number
         // them: a fixed placement names `<type>#<n>`, so the count must be the type's own.
-        $beam=$reached?[]:[$initial];$incumbent=$initial;$nodes=0;
+        // A plan records only the containers it opened, and `$stock` and `$numbered` hold what every
+        // plan starts from: with a copy of both maps in each plan, a catalogue of C types cost
+        // O(C^2) memory a round, 600 MB for 5,284 boxes.
+        $stock=$initial['inventory'];$numbered=$initial['sequences'];
+        $initial=['packed'=>$initial['packed'],'remaining'=>$initial['remaining'],'opened'=>[],'exhaustive'=>$initial['exhaustive'],'dominant'=>$initial['dominant']];
+        $beam=$reached?[]:[$initial];$incumbent=$initial;$nodes=0;$capacities=[];
         $incumbentScore=self::planScore($incumbent,$incumbent['remaining'],$config);
         $maximum=$config->maxContainers??array_sum(array_map(static function (Container $container) use ($items): int {
             return $container->quantity??count($items);
@@ -49,16 +54,16 @@ final class ContainerPlanBeam
                 foreach($ordered as $container){
                     if($nodes>=$nodeLimit)break;
                     if($deadline->expired()){$reached=true;break;}
-                    if($plan['inventory'][$container->id]!==null&&$plan['inventory'][$container->id]<=0)continue;
+                    $opened=$plan['opened'][$container->id]??0;
+                    if($stock[$container->id]!==null&&$stock[$container->id]<=$opened)continue;
                     // Each rung is one single-container solve, so the node limit keeps bounding
                     // the work of a made-to-measure chain.
-                    try{[$one,$trials]=$call('trial',$solver,$container,$plan['sequences'][$container->id]+1,$plan['remaining'],$config,$stats,$deadline);}catch(TimeLimitReached $exception){$nodes++;$reached=true;break;}
+                    try{[$one,$trials]=$call('trial',$solver,$container,$numbered[$container->id]+$opened+1,$plan['remaining'],$config,$stats,$deadline);}catch(TimeLimitReached $exception){$nodes++;$reached=true;break;}
                     $nodes+=$trials;
                     $reached=$reached||$one->timeLimitReached;if($one->state->placementCount()===0)continue;
                     [$committed,$ids]=$call('commitState',$one->state);$child=$plan;$child['packed'][]=$committed;$child['remaining']=array_values(array_filter($plan['remaining'],static function (ItemInstance $item) use ($ids): bool {
                         return !isset($ids[$item->id()]);
-                    }));$child['sequences'][$container->id]++;
-                    if($child['inventory'][$container->id]!==null)$child['inventory'][$container->id]--;
+                    }));$child['opened'][$container->id]=$opened+1;
                     $child['exhaustive']=$plan['exhaustive']&&$one->exhaustive;$child['dominant']=$plan['dominant']&&$one->dominantLattice;$expansions[]=$child;
                     $childScore=self::planScore($child,$child['remaining'],$config);
                     if($childScore<$incumbentScore){$incumbent=$child;$incumbentScore=$childScore;}
@@ -71,9 +76,14 @@ final class ContainerPlanBeam
             foreach($expansions as $plan){
                 // JSON keeps the id list injective: joined with '|', ids that contain '|' collided
                 // and a plan was dropped as dominated by a different one (A13-03).
+                // Only a limited type's count tells two plans apart: an unlimited one always has more.
+                $spent=array_filter($plan['opened'],static function ($id) use ($stock): bool {
+                    return $stock[$id]!==null;
+                },ARRAY_FILTER_USE_KEY);
+                ksort($spent,SORT_STRING);
                 $signature=json_encode([array_map(static function (ItemInstance $item): string {
                     return $item->id();
-                },$plan['remaining']),$plan['inventory']],JSON_THROW_ON_ERROR);
+                },$plan['remaining']),(object)$spent],JSON_THROW_ON_ERROR);
                 $partialScore=self::planScore($plan,[],$config);
                 $previous=$dominant[$signature]??null;
                 if($previous===null||$partialScore<$previous[0])$dominant[$signature]=[$partialScore,$plan];
@@ -85,12 +95,13 @@ final class ContainerPlanBeam
                 return $pair[1];
             },array_values($dominant));
             $beam=count($survivors)>1
-                ?array_slice(StableSorter::sortBy($survivors,static function (array $plan) use ($containers, $config): array {
-                    return self::planBound($plan,$containers,$config);
+                ?array_slice(StableSorter::sortBy($survivors,static function(array $plan) use($containers,$stock,$config,&$capacities):array{
+                    $available=self::availableCapacity($plan['opened'],$containers,$stock,$capacities);
+                    return self::planBound($plan,$available,$config);
                 }),0,$config->containerPlanBeamWidth)
                 :$survivors;
         }
-        $unpacked=[];$opened=$call('openedByType',$incumbent['packed']);foreach($incumbent['remaining'] as $item){[$reason,$details]=$call('unpackedReason',$item,$containers,$reached);if($reason==='no_feasible_placement'&&$call('supportIsTheBlocker',$item,$incumbent['packed'],$config))$reason='insufficient_support';if($reason==='no_feasible_placement')$reason=$call('limitReason',$item,$containers,$opened,$config)??$reason;$unpacked[]=new UnpackedItem($item,$reason,$details);}
+        $unpacked=[];$opened=$call('openedByType',$incumbent['packed']);foreach($incumbent['remaining'] as $item){[$reason,$details]=$call('unpackedReason',$item,$containers,$config,$reached);if($reason==='no_feasible_placement'&&$call('supportIsTheBlocker',$item,$incumbent['packed'],$config))$reason='insufficient_support';if($reason==='no_feasible_placement')$reason=$call('limitReason',$item,$containers,$opened,$config)??$reason;$unpacked[]=new UnpackedItem($item,$reason,$details);}
         $proven=$incumbent['exhaustive']&&!$reached&&$unpacked===[]&&count($incumbent['packed'])===1;
         return [$incumbent['packed'],$unpacked,$proven,$reached,$incumbent['dominant']];
     }
@@ -103,10 +114,39 @@ final class ContainerPlanBeam
         return ObjectiveRegistry::resolve($config->objective,$config)->score($raw)->components;
     }
 
-    public static function planBound(array $plan,array $containers,PackingConfig $config):array
+    /**
+     * The largest volume and payload among the types a plan can still open, or `null` where it
+     * can open none; `$payload` is `null` where one of them has no limit. A function of the types
+     * used up alone, so `$known` keeps one answer for each such set: O(C) for each, not a plan.
+     *
+     * @param array<array-key,int> $opened
+     * @param list<Container> $containers
+     * @param array<array-key,?int> $stock
+     * @param array<string,?array{volume:string,payload:?int}> $known
+     * @return ?array{volume:string,payload:?int}
+     */
+    private static function availableCapacity(array $opened,array $containers,array $stock,array &$known):?array
+    {
+        $gone=array_filter($opened,static function (int $count, $id) use ($stock): bool {
+            return $stock[$id]!==null&&$stock[$id]<=$count;
+        },ARRAY_FILTER_USE_BOTH);
+        ksort($gone,SORT_STRING);$key=json_encode(array_map('strval',array_keys($gone)),JSON_THROW_ON_ERROR);
+        if(array_key_exists($key,$known))return $known[$key];
+        $volume=null;$payload=0;
+        foreach($containers as $container){
+            if(isset($gone[$container->id])||$stock[$container->id]===0)continue;
+            $own=$container->innerDimensions->volumeString();
+            if($volume===null||BigInt::compare($own,$volume)>0)$volume=$own;
+            $payload=$payload===null||$container->maxPayload===null?null:max($payload,$container->maxPayload->ticks);
+        }
+        return $known[$key]=$volume===null?null:['volume'=>$volume,'payload'=>$payload];
+    }
+
+    /** @param ?array{volume:string,payload:?int} $available */
+    private static function planBound(array $plan,?array $available,PackingConfig $config):array
     {
         $score=self::planScore($plan,[],$config);$index=$config->objective==='default'?1:2;
-        $score[$index]+=self::additionalContainerLowerBound($plan,$containers);
+        $score[$index]+=self::additionalContainerLowerBound($plan['remaining'],$available);
         // Python breaks ties on the tuple of remaining ids, then the tuple of packed container
         // ids. Each tuple is one text key joined by NUL, a byte below every id character, so
         // byte order is the tuples' element-wise code-point order (A13-03).
@@ -119,32 +159,24 @@ final class ContainerPlanBeam
         return $score;
     }
 
-    private static function additionalContainerLowerBound(array $plan,array $containers):int
+    /**
+     * @param list<ItemInstance> $remaining
+     * @param ?array{volume:string,payload:?int} $available
+     */
+    private static function additionalContainerLowerBound(array $remaining,?array $available):int
     {
-        $available=array_values(array_filter($containers,static function (Container $container) use ($plan): bool {
-            return $plan['inventory'][$container->id]===null||$plan['inventory'][$container->id]>0;
-        }));
-        if($plan['remaining']===[]||$available===[])return 0;
-        $lower=0;
-        if(!array_filter($plan['remaining'],static function (ItemInstance $item): bool {
+        if($remaining===[]||$available===null)return 0;
+        $lower=0;$capacity=$available['volume'];
+        if($capacity!=='0'&&!array_filter($remaining,static function (ItemInstance $item): bool {
             return $item->item->nestingHeight!==null;
         })){
-            $capacity='0';foreach($available as $container)if(BigInt::compare($container->innerDimensions->volumeString(),$capacity)>0)$capacity=$container->innerDimensions->volumeString();
-            if($capacity!=='0'){
-                $required='0';foreach($plan['remaining'] as $item)$required=BigInt::add($required,Nesting::itemOccupiedVolume($item));
-                $lower=max($lower,(int)BigInt::divide(BigInt::add($required,BigInt::subtract($capacity,'1')),$capacity));
-            }
+            $required='0';foreach($remaining as $item)$required=BigInt::add($required,Nesting::itemOccupiedVolume($item));
+            $lower=(int)BigInt::divide(BigInt::add($required,BigInt::subtract($capacity,'1')),$capacity);
         }
-        if(array_filter($available,static function (Container $container): bool {
-            return $container->maxPayload===null;
-        })===[]){
-            $capacity=max(array_map(static function (Container $container): int {
-                return $container->maxPayload->ticks;
-            },$available));
-            if($capacity>0){$required=array_sum(array_map(static function (ItemInstance $item): int {
-                return $item->weight()->ticks;
-            },$plan['remaining']));$lower=max($lower,intdiv($required+$capacity-1,$capacity));}
-        }
+        $capacity=$available['payload'];
+        if($capacity!==null&&$capacity>0){$required=array_sum(array_map(static function (ItemInstance $item): int {
+            return $item->weight()->ticks;
+        },$remaining));$lower=max($lower,intdiv($required+$capacity-1,$capacity));}
         return $lower;
     }
 }

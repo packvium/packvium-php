@@ -92,4 +92,9 @@ final class MeasureReadingTest extends TestCase
         }
         self::assertSame(MeasureReading::UNREADABLE, MeasureReading::verdict('1 gg', Weight::class, 'g'));
     }
+
+    public static function testABooleanAmountIsTheIntegerItIsInTheReference(): void
+    {
+        self::assertSame(MeasureReading::ticks(1, Length::class, 'mm'), MeasureReading::ticks(['value' => true], Length::class, 'mm'));
+    }
 }

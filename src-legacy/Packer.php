@@ -198,6 +198,7 @@ final class Packer
             $this->config,
             $deadline,
             $fixed->containers,
+            $objectiveBound,
         );
         $requestOrder = [];
         foreach (array_values($items) as $index => $item) {

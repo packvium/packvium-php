@@ -12,9 +12,12 @@ use Packvium\Domain\Obstacle;
 use Packvium\Domain\Point;
 use Packvium\Domain\Rotation;
 use Packvium\Result\PackingStatus;
+use Packvium\Serialization\ArrayCodec;
 use Packvium\Support\BigInt;
 use Packvium\Unit\Length;
 use Packvium\Unit\Weight;
+
+use function Packvium\Validation\validate;
 
 /**
  * End-to-end packing through the public `Packer`.
@@ -141,6 +144,19 @@ final class PackingTest extends TestCase
         [$unpacked] = $result->unpacked;
         self::assertSame('rotation_restricted', $unpacked->reason);
         self::assertSame('proven', $unpacked->proof->level);
+    }
+
+    public static function testAnItemTooLargeOnlyWithItsClearanceIsNotBlamedOnItsRotation(): void
+    {
+        $request = [
+            'units' => ['length' => 'mm'],
+            'configuration' => ['clearance' => '25.4'],
+            'items' => [['id' => 'long', 'allowed_rotations' => ['WHL'], 'dimensions' => ['length' => '330.2', 'width' => '203.2', 'height' => '177.8']]],
+            'containers' => [['id' => 'box', 'inner_dimensions' => ['length' => '228.6', 'width' => '355.6', 'height' => '304.8']]],
+        ];
+        $result = ArrayCodec::pack($request);
+        self::assertSame('no_compatible_container_dimensions', $result['unpacked_items'][0]['reason']);
+        self::assertSame([], validate($request, $result));
     }
 
     public static function testAFinalLayoutWithOnlyPartialSupportReportsInsufficientSupport(): void

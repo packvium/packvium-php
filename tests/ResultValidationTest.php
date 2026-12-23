@@ -69,6 +69,36 @@ final class ResultValidationTest extends TestCase
         self::assertSame('collision: cube#1 with cube#2 in box#1', (string)$issues[0]);
     }
 
+    public static function testAReportedGrossWeightIsTheTarePlusThePayload(): void
+    {
+        $request = self::REQUEST;
+        $request['items'][0]['weight'] = '1000 g';
+        $request['containers'][0]['tare_weight'] = '300 g';
+        $result = ArrayCodec::pack($request);
+        self::assertSame([], validate($request, $result));
+        $ticks = $result['containers'][0]['gross_weight']['ticks'];
+        $result['containers'][0]['gross_weight']['ticks'] = $ticks - 1;
+        self::assertSame(
+            ['gross_weight_mismatch: box#1: reported ' . ($ticks - 1) . ", computed {$ticks}"],
+            \array_map('strval', validate($request, $result)),
+        );
+        unset($result['containers'][0]['gross_weight']);
+        self::assertSame([], validate($request, $result));
+        $result['containers'][0]['gross_weight'] = $ticks;
+        self::assertThrowsMatching(MalformedResult::class, 'expected an object holding "ticks"', static function () use ($request, $result): void {
+            validate($request, $result);
+        });
+    }
+
+    public static function testTwoContainersSharingAnIdAreReported(): void
+    {
+        $request = self::REQUEST;
+        $request['items'][0]['quantity'] = 3;
+        $result = ArrayCodec::pack($request);
+        $result['containers'][1]['id'] = $result['containers'][0]['id'];
+        self::assertContains('duplicate_container_id: box#1', \array_map('strval', validate($request, $result)));
+    }
+
     /**: the audit's scene, where B rests on exactly half its base at a ratio that rounds down to 500000 ppm. */
     public static function testTheAuditReproductionIsPackedAndValid(): void
     {
@@ -387,5 +417,25 @@ final class ResultValidationTest extends TestCase
         self::assertSame("'a\\'b\"'", PyFormat::stringRepr("a'b\""));
         self::assertSame("'\\x85'", PyFormat::stringRepr("\u{85}"));
         self::assertSame("'\\U000f0000'", PyFormat::stringRepr("\u{f0000}"));
+    }
+
+    public static function testARequestIntegerIsJudgedByValue(): void
+    {
+        $size = ['length' => 10, 'width' => 10, 'height' => 10];
+        $request = ['items' => [['id' => 'a', 'quantity' => 2, 'dimensions' => $size]],
+            'containers' => [['id' => 'b', 'inner_dimensions' => $size, 'quantity' => 5]]];
+        $result = ArrayCodec::pack($request);
+        $request['items'][0]['quantity'] = 2.0;
+        $request['containers'][0]['quantity'] = 5.0;
+        self::assertSame([], validate($request, $result));
+        foreach ([2.5, '2', true] as $fraction) {
+            $request['items'][0]['quantity'] = $fraction;
+            try {
+                validate($request, $result);
+                self::assertTrue(false, 'the quantity must be refused');
+            } catch (MalformedResult $error) {
+                self::assertSame('items[0].quantity must be an integer', $error->getMessage());
+            }
+        }
     }
 }

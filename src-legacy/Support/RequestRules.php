@@ -664,6 +664,10 @@ final class RequestRules
         if ($limit !== null) {
             RareRequestRules::palletOverhangLimit(self::bridge(), $container, $limit, $where, $unit);
         }
+        $axles = JsonValue::get($container, 'axles');
+        if ($axles !== null) {
+            RareRequestRules::axles(self::bridge(), $container, $axles, $where, $unit);
+        }
     }
 
     /**
@@ -921,6 +925,10 @@ final class RequestRules
             }
         }
         $amount = $scalar ? $value : JsonValue::get($value, 'value');
+        $fractional = \is_float($amount) && JsonValue::integer($amount) === null && !MeasureReading::isWholeBeyondExact($amount);
+        if (\is_bool($amount) || $fractional) {
+            throw self::refuse('wrong_type', $field, 'must be a measure');
+        }
         if ($length && MeasureReading::isWholeBeyondExact($amount)) {
             throw $amount < 0 ? self::refuse('negative_measure', $field, 'cannot be negative') : self::tooLong($field);
         }

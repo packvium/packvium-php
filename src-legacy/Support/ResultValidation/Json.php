@@ -126,6 +126,28 @@ final class Json
         throw MalformedResult::shape(\sprintf('%s must be an integer, got %s', $what, self::kind($value)));
     }
 
+    /**
+     * An integer request field judged by value, as every engine admits it: `2.0` is `2`, and a
+     * fraction, text or boolean is refused rather than counted with.
+     *
+     * @param mixed $raw
+     */
+    public static function wholeField($raw, string $key, ?int $default, string $where): ?int
+    {
+        $value = self::get($raw, $key);
+        if ($value === null) {
+            return $default;
+        }
+        if (\is_int($value)) {
+            return $value;
+        }
+        // Past this range a float has no `int` to become.
+        if (\is_float($value) && \floor($value) === $value && \abs($value) < 9.0e18) {
+            return (int)$value;
+        }
+        throw MalformedResult::shape("{$where}.{$key} must be an integer");
+    }
+
     /** @param mixed $value */
     public static function optionalInt($value, string $what): ?int
     {

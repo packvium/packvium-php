@@ -17,6 +17,8 @@ use Packvium\Algorithm\GridSolver;
 use Packvium\Algorithm\HomogeneousBlockSolver;
 use Packvium\Algorithm\GroupBatcher;
 use Packvium\Algorithm\LayerSolver;
+use Packvium\Algorithm\ObjectiveBounds;
+use Packvium\Algorithm\PortfolioRun;
 use Packvium\Algorithm\MaximalSpaceSolver;
 use Packvium\Algorithm\RawSolution;
 use Packvium\Algorithm\SearchStats;
@@ -482,14 +484,12 @@ final class SolverTest extends TestCase
     {
         $box=[Container::create('box',Dimensions::mm(600,400,250))];
         $cartons=self::fourSimilarCartons();
-        $oneType=self::instances('only',100,100,100,['quantity'=>4]);
         $prioritised=[...self::instances('first',350,250,140,['priority'=>5]),...self::instances('rest',350,230,130,['quantity'=>3])];
         $floorOnly=[...self::instances('floor',350,250,140,['mustBeOnFloor'=>true]),...self::instances('free',350,230,130)];
         $starts=new ReflectionMethod(SolverOrchestrator::class,'starts');
         foreach([
             [$cartons,PackingConfig::quality()],
             [$cartons,new PackingConfig(solvers:['extreme_points'])],
-            [$oneType,PackingConfig::balanced()],
             [$prioritised,PackingConfig::balanced()],
             [$floorOnly,PackingConfig::balanced()],
         ] as [$items,$config]){
@@ -973,29 +973,86 @@ final class SolverTest extends TestCase
         self::assertCount(2, $run->starts);
     }
 
-    public static function testACompleteGridStartStopsThePortfolioBeforeASlowerOneWastesTheDeadline(): void
+    /** The orchestrator's run given the request's own bound, as `Packer` calls it. */
+    private static function boundedRun(array $items,array $containers,PackingConfig $config,?Deadline $deadline=null): PortfolioRun
     {
-        // A single item type's regular lattice is always at least as good as any other
-        // in-portfolio solver on every objective key once it has placed everything, so
-        // a slower start after it can only spend what remains of the deadline on an
-        // answer that is provably no better. 2,000 identical cubes used to take
-        // the full 60s limit under the default balanced portfolio, with extreme_points
-        // alone reaching only 297/2000 -- grid's already-complete answer sat unused the
-        // whole time.
+        $bound=ObjectiveBounds::forRequest($items,$containers,$config->objective,$config);
+        return (new SolverOrchestrator())->solvePortfolio($items,$containers,$config,$deadline??self::generous(),[],$bound);
+    }
+
+    /** @return list<string> */
+    private static function started(PortfolioRun $run): array
+    {
+        return array_values(array_map(
+            static fn($start):string=>$start->id,
+            array_filter($run->starts,static fn($start):bool=>$start->started),
+        ));
+    }
+
+    public static function testACompleteLatticeThatAttainsTheBoundEndsTheSearch(): void
+    {
+        // 2,000 identical cubes used to take the full 60s limit under the default balanced
+        // portfolio, with extreme_points alone reaching only 297/2000 -- grid's already-complete
+        // answer sat unused the whole time.
         $items = self::instances('cube', 20, 20, 20, ['quantity' => 2000]);
         $box = Container::create('box', Dimensions::mm(400, 400, 400), quantity: 20);
         $config = PackingConfig::balanced(60_000);
 
-        $run = (new SolverOrchestrator())->solvePortfolio($items, [$box], $config, Deadline::ofMilliseconds(60_000));
+        $run = self::boundedRun($items, [$box], $config, Deadline::ofMilliseconds(60_000));
 
         self::assertCount(1, $run->solutions);
         self::assertSame('grid:volume', $run->solutions[0]->solverName);
         self::assertSame([], $run->solutions[0]->unpacked);
-        $started = array_values(array_map(
-            static fn($start) => $start->id,
-            array_filter($run->starts, static fn($start) => $start->started),
-        ));
-        self::assertSame(['grid:volume'], $started);
+        self::assertSame(['grid:volume'], self::started($run));
+    }
+
+    public static function testALatticeAboveTheBoundLeavesOnlyTheBlockStartToRun(): void
+    {
+        // Six lie flat in this box as one lattice, and seven with two turned into the strip it leaves.
+        $items=self::instances('carton',100,200,200,['quantity'=>14]);
+        $box=[Container::create('box',Dimensions::mm(500,300,200))];
+        foreach([SolverProfile::Fast,SolverProfile::Balanced,SolverProfile::Quality] as $profile){
+            foreach([true,false] as $coordinates){
+                $run=self::boundedRun($items,$box,new PackingConfig(profile:$profile,timeLimitMs:60_000,requirePlacementCoordinates:$coordinates));
+                self::assertSame(['grid','homogeneous_blocks'],array_map(static fn(string $id):string=>explode(':',$id,2)[0],self::started($run)));
+                $containers=[];
+                foreach($run->solutions as $solution)$containers[explode(':',$solution->solverName,2)[0]]=count($solution->containers);
+                self::assertSame(['grid'=>3,'homogeneous_blocks'=>2],$containers);
+            }
+        }
+    }
+
+    public static function testARestartBudgetOfTwoStillBuysTheBlockStartAfterALattice(): void
+    {
+        $items=self::instances('carton',100,200,200,['quantity'=>14]);
+        $box=[Container::create('box',Dimensions::mm(500,300,200))];
+        foreach([1=>['grid'],2=>['grid','homogeneous_blocks'],8=>['grid','homogeneous_blocks']] as $restarts=>$expected){
+            foreach([1,2] as $parallel){
+                $config=new PackingConfig(timeLimitMs:60_000,effortBudget:new EffortBudget(maxRestarts:$restarts),parallelStarts:$parallel);
+                $run=self::boundedRun($items,$box,$config,Deadline::ofMilliseconds(60_000));
+                self::assertSame($expected,array_map(static fn(string $id):string=>explode(':',$id,2)[0],self::started($run)));
+                self::assertCount($restarts,$run->starts);
+            }
+        }
+    }
+
+    public static function testAnIncompleteLatticeIsCompletedByTheBlockStartUnderFast(): void
+    {
+        $box=Container::create('box',Dimensions::mm(500,300,200),quantity:1);
+        $run=self::boundedRun(self::instances('carton',100,200,200,['quantity'=>7]),[$box],PackingConfig::fast());
+        self::assertSame([1,0],array_map(static fn($solution):int=>count($solution->unpacked),$run->solutions));
+    }
+
+    public static function testALatticeAnswerStandsWhereABlockStartWouldScanTooMuch(): void
+    {
+        // 3,600 cartons at six a box are above the bound, and 3,600 x 600 containers is past the scan limit.
+        $items=self::instances('carton',100,200,200,['quantity'=>3_600]);
+        $box=[Container::create('box',Dimensions::mm(500,300,200))];
+        foreach([true,false] as $coordinates){
+            $run=self::boundedRun($items,$box,new PackingConfig(profile:SolverProfile::Fast,timeLimitMs:60_000,requirePlacementCoordinates:$coordinates));
+            self::assertSame(['grid:volume'],self::started($run));
+            self::assertCount(600,$run->solutions[0]->containers);
+        }
     }
 
     // --------------------------------------------------------------- solver metrics

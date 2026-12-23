@@ -238,7 +238,7 @@ final class ObjectiveCheck
         foreach ($rawItems as $raw) {
             $group = Json::get($raw, 'group');
             if ($group !== null) {
-                $expected->set($group, Exact::add($expected->get($group, 0), Json::int(Json::field($raw, 'quantity', 1), 'quantity')));
+                $expected->set($group, Exact::add($expected->get($group, 0), Json::wholeField($raw, 'quantity', 1, 'item')));
             }
         }
         $names = $located->keys();

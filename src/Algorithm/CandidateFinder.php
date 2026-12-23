@@ -300,8 +300,12 @@ final class CandidateFinder
         $points=[];
         foreach($state->placements as $placement){
             if($placement->instance->item->id!==$item->item->id)continue;
-            $point=new Point($placement->envelopeOrigin->x,$placement->envelopeOrigin->y,$placement->envelopeBox()->z2()-$depth->ticks);
-            if($point->z>=0)$points["{$point->x}:{$point->y}:{$point->z}"]=$point;
+            // Checked before the Point is built, which refuses a negative side: an item turned on
+            // its side can be shorter than its nesting height.
+            $z=$placement->envelopeBox()->z2()-$depth->ticks;
+            if($z<0)continue;
+            $point=new Point($placement->envelopeOrigin->x,$placement->envelopeOrigin->y,$z);
+            $points["{$point->x}:{$point->y}:{$point->z}"]=$point;
         }
         $points=array_values($points);
         usort($points,static fn(Point $a,Point $b):int=>[$a->z,$a->y,$a->x]<=>[$b->z,$b->y,$b->x]);

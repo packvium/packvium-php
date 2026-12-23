@@ -52,6 +52,7 @@ final class Validator
         self::checkContainerCounts($validated, $configuration, $containers, $issues);
 
         ObjectiveCheck::checkFixedPlacements($request, $validated, $unit, $issues);
+        self::checkContainerIds($validated, $issues);
         PlacementIds::check($result, $issues);
         ObjectiveCheck::checkGroups($request, $validated, $issues);
         ObjectiveCheck::checkSolverSelection($request, $validated, $issues);
@@ -73,6 +74,27 @@ final class Validator
         if (!Json::equals($reported, $requested)) {
             $issues[] = new ResultIssue('currency_mismatch', 'reported ' . PyFormat::repr($reported)
                 . ', requested ' . PyFormat::repr($requested));
+        }
+    }
+
+    /**
+     * No two containers carry one id: a group split over two of them would read as together. One that
+     * states none is judged as before, by the ids of its placements.
+     *
+     * @param mixed $result @param list<ResultIssue> $issues
+     */
+    private static function checkContainerIds($result, array &$issues): void
+    {
+        $seen = new Ordered();
+        foreach (Json::items(Json::at($result, 'containers'), 'result.containers') as $container) {
+            $id = Json::get($container, 'id');
+            if (!\is_string($id)) {
+                continue;
+            }
+            if ($seen->has($id)) {
+                $issues[] = new ResultIssue('duplicate_container_id', $id);
+            }
+            $seen->set($id, true);
         }
     }
 
@@ -113,6 +135,8 @@ final class Validator
             $spec = ContainerCheck::checkMadeToMeasure($packed, Json::has($originals[$index], 'lattice_summary'), $spec, $context->items, $context->clearance, $issues);
             if ($spec->madeToMeasure !== null) {
                 $fabricated->set(Json::at($packed, 'id'), $spec);
+            } else {
+                ContainerCheck::checkGrossWeight($packed, $spec, $context->items, $issues);
             }
             ContainerCheck::check($packed, $spec, $context->items, $context->clearance, $globalSupport, $issues);
             PolicyRuleCheck::check($packed, $spec, $context->items, $context->policyRules, $issues);
@@ -138,7 +162,7 @@ final class Validator
                 $issues[] = new ResultIssue('container_inventory_exceeded', PyFormat::str($containerType) . ": used {$count}, available {$quantity}");
             }
         }
-        $limit = Json::optionalInt(Json::get($configuration, 'max_containers'), 'max_containers');
+        $limit = Json::wholeField($configuration, 'max_containers', null, 'configuration');
         if ($limit !== null && \count($opened) > $limit) {
             $issues[] = new ResultIssue('max_containers_exceeded', \count($opened) . " containers opened, limit {$limit}");
         }

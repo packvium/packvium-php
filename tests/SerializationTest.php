@@ -116,6 +116,26 @@ final class SerializationTest extends TestCase
         self::assertThrows(\InvalidArgumentException::class, static fn() => ArrayCodec::pack($payload));
     }
 
+    public static function testACatalogVersionIsAnIntegerByValueAndOneEveryEngineHolds(): void
+    {
+        $declare = static function (mixed $version): mixed {
+            $payload = self::request([self::cube('a', 50)], [self::box('c')], ['catalog_versions_used' => [
+                ['catalog_id' => 'c', 'version' => $version, 'effective_at' => 0, 'resolved_at' => 0],
+            ]]);
+            return ArrayCodec::pack($payload)['catalog_versions_used'][0]['version'];
+        };
+        self::assertSame(2, $declare(2.0));
+        self::assertSame(PHP_INT_MAX, $declare(PHP_INT_MAX));
+        foreach ([[2.0 ** 63, 'must be <= 9223372036854775807'], [2.5, 'must be >= 1'], [INF, 'must be >= 1']] as [$version, $message]) {
+            try {
+                $declare($version);
+                self::assertTrue(false, "{$version} must be refused");
+            } catch (\InvalidArgumentException $error) {
+                self::assertTrue(\str_contains($error->getMessage(), "catalog_versions_used[0].version {$message}"), $error->getMessage());
+            }
+        }
+    }
+
     public static function testTheThreeResultAxesAreIndependentOfTheLegacyStatus(): void
     {
         $result=(new PackingResult(

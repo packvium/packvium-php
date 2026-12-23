@@ -71,6 +71,22 @@ final class CommercePolicyValuesTest extends TestCase
         }
     }
 
+    public static function testMembershipInAValueThatHoldsNothingIsRefusedOnceReached(): void
+    {
+        // An answer would let `not_in 5` allow everything. A rule nobody reaches still changes nothing.
+        foreach (['in', 'not_in'] as $operator) {
+            foreach ([5, true] as $value) {
+                try {
+                    self::decision($operator, $value, ['x' => 1]);
+                    self::assertTrue(false, "{$operator} must be refused");
+                } catch (CommerceInputException $error) {
+                    self::assertSame('document.policy_rules: an in/not_in predicate needs a list, object or string value', $error->getMessage());
+                }
+                self::assertTrue(self::decision($operator, $value, [])['allowed']);
+            }
+        }
+    }
+
     private static function decision(string $operator, mixed $value, array $context): array
     {
         $document = ['policy_rules' => [['rule_id' => 'restriction', 'versions' => [[

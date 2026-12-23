@@ -280,8 +280,8 @@ final class IrregularItemsTest extends TestCase
         [$upper] = self::hullItem('upper', self::upperWedge())->instances();
         $bound = new ReflectionMethod(\Packvium\Algorithm\Internal\ContainerPlanBeam::class, 'additionalContainerLowerBound');
         $bound->setAccessible(true);
-        $plan = ['remaining' => [$lower, $upper], 'inventory' => ['cube' => 2]];
-        self::assertSame(1, $bound->invoke(null, $plan, [$crate]));
+        $available = ['volume' => $crate->innerDimensions->volumeString(), 'payload' => null];
+        self::assertSame(1, $bound->invoke(null, [$lower, $upper], $available));
     }
 
     public static function testARouteBoundHullFallsBackToItsBox(): void

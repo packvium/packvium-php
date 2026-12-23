@@ -7,6 +7,7 @@ use Packvium\Commerce\Catalog\CatalogRegistry;
 use Packvium\Commerce\Catalog\NoEffectiveVersionException;
 use Packvium\Commerce\Catalog\Version;
 use Packvium\Commerce\Catalog\VersionNotFoundException as CatalogVersionNotFoundException;
+use Packvium\Commerce\Policy\UnsupportedPredicateException;
 use Packvium\Commerce\Policy\Decision;
 use Packvium\Commerce\Policy\PolicyRegistry;
 use Packvium\Commerce\Policy\PolicyScope;
@@ -213,10 +214,14 @@ final class Api
      */
     private static function decide(PolicyRegistry $policies, PolicyScope $scope, array $context, array $request, string $pin): Decision
     {
-        if ($pin === 'as_of') {
-            return $policies->evaluate($scope, $context, Shape::integer($request['as_of'], 'request.as_of'));
+        try {
+            if ($pin === 'as_of') {
+                return $policies->evaluate($scope, $context, Shape::integer($request['as_of'], 'request.as_of'));
+            }
+            return PolicyRegistry::decide(self::pinnedRules($policies, $request['rule_versions']), $scope, $context);
+        } catch (UnsupportedPredicateException $error) {
+            throw new CommerceInputException('document.policy_rules: ' . $error->getMessage(), 0, $error);
         }
-        return PolicyRegistry::decide(self::pinnedRules($policies, $request['rule_versions']), $scope, $context);
     }
 
     /** @return list<Rule> */

@@ -128,9 +128,12 @@ final class GridSolver implements SingleContainerSolver
             $envelope=$config->clearance->ticks?$physical->expand($config->clearance):$physical;
             $nx=intdiv($container->innerDimensions->length->ticks,$envelope->length->ticks);
             $ny=intdiv($container->innerDimensions->width->ticks,$envelope->width->ticks);
-            $layerStep=$envelope->height->ticks-$nestingTicks;
+            // Turned on its side an item can be no taller than its nesting height, and then nothing
+            // can sink into it: that orientation stacks as a plain column.
+            $sink=$nestingTicks<$envelope->height->ticks?$nestingTicks:0;
+            $layerStep=$envelope->height->ticks-$sink;
             $innerHeight=$container->innerDimensions->height->ticks;
-            $nz=self::columnLayers($innerHeight,$envelope->height->ticks,$nestingTicks);
+            $nz=self::columnLayers($innerHeight,$envelope->height->ticks,$sink);
             if($singleLayer)$nz=min($nz,1);
             // Every item in a uniform column has the same weight. Its bottom item
             // therefore bears `(nz - 1) * weight`, so the exact greatest safe layer
@@ -152,9 +155,9 @@ final class GridSolver implements SingleContainerSolver
             if($container->maxPayload!==null&&$prototype->weight->ticks>0)$capacity=self::atMost($capacity,intdiv($container->maxPayload->ticks,$prototype->weight->ticks));
             foreach(array_intersect($prototype->tags,array_keys($container->tagLimits)) as $tag)$capacity=self::atMost($capacity,$container->tagLimits[$tag]);
             $score=array_merge(ExactInteger::descendingKey($capacity),$envelope->volumeKey(),[$rotation->value]);
-            if($best===null||$score<$best[0])$best=[$score,$rotation,$physical,$envelope,$nx,$ny,$layerStep,$capacity];
+            if($best===null||$score<$best[0])$best=[$score,$rotation,$physical,$envelope,$nx,$ny,$layerStep,$capacity,$sink];
         }
-        [,$rotation,$physical,$envelope,$nx,$ny,$layerStep,$capacity]=$best;
+        [,$rotation,$physical,$envelope,$nx,$ny,$layerStep,$capacity,$sink]=$best;
         $total=(int)self::atMost($capacity,count($items));
         // A group is all-or-nothing: a lattice that cannot hold every member holds none.
         if($prototype->group!==null&&$total<count($items))return new SingleContainerSolution($state,$items,dominantLattice:true);
@@ -180,7 +183,7 @@ final class GridSolver implements SingleContainerSolver
             $stats->candidatePointsConsidered+=$total;
             $stats->candidatesEvaluated+=$total;
             $stats->placementsAttempted+=$total;
-            return new SingleContainerSolution($state,array_slice($items,$total));
+            return new SingleContainerSolution($state,array_slice($items,$total),dominantLattice:true);
         }
         $targetFootprint=[$physical->length->ticks,$physical->width->ticks,$physical->height->ticks];
         $placed=0;$perLayer=ExactInteger::mul($nx,$ny);
@@ -189,7 +192,7 @@ final class GridSolver implements SingleContainerSolver
             $stats->searchNodesExpanded++;
             $stats->candidatePointsConsidered++;
             $x=$index%$nx;$y=intdiv($index,$nx)%$ny;$z=(int)ExactInteger::floorDiv($index,$perLayer);
-            $point=new Point($x*$envelope->length->ticks,$y*$envelope->width->ticks,self::columnLayerZ($z,$envelope->height->ticks,$nestingTicks));
+            $point=new Point($x*$envelope->length->ticks,$y*$envelope->width->ticks,self::columnLayerZ($z,$envelope->height->ticks,$sink));
             $position=new Point($point->x+$clearance,$point->y+$clearance,$point->z+$clearance);
             // A mixed-declared-type lattice group is only reached when every
             // item shares the same achievable footprint set, not necessarily the same

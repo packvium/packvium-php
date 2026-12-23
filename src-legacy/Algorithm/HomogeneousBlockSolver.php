@@ -55,7 +55,7 @@ final class HomogeneousBlockSolver implements SingleContainerSolver
     /**
      * Every profile but `quality` leaves `containerPlanNodeLimit` at one, which would stop
      * the lattice enumeration before its first block, so under them the solver carries its
-     * own bound (`nodeLimit()`); the start `fast` and `balanced` add passes it.
+     * own bound (`nodeLimit()`); the added block start passes it.
      *
      * @param list<PlacementConstraint> $constraints
      * @param list<string> $modes
@@ -103,8 +103,9 @@ final class HomogeneousBlockSolver implements SingleContainerSolver
         // is left to the per-item search.
         if($config->minimumSupportRatio>0)return false;
         if($this->constraints!==[]||$container->obstacles!==[]||$container->preloaded!==[]||$container->axles!==null||$container->tagLimits!==[]||$container->maxStackDensity!==null||$container->voidFillReserveRatio>0||$container->isFlatBag()||$container->deck!==null)return false;
-        foreach($items as $instance){
-            $item=$instance->item;
+        // A quantity's instances share one immutable `Item`, so each is asked once.
+        $distinct=[];foreach($items as $instance)$distinct[spl_object_id($instance->item)]=$instance->item;
+        foreach($distinct as $item){
             if($item->shapeType!==ShapeType::RIGID_CUBOID||$item->group!==null||$item->tags!==[]||$item->incompatibleTags!==[]||$item->eligibleContainerTags!==[]||!$item->stackable||$item->mustBeOnFloor||$item->maxTopLoad!==null||$item->maxStackedItems!==null||$item->minimumSupportRatio!=0.0||!in_array($item->groundContactRule,[null,'free'],true)||$item->nestingHeight!==null||$item->stopIndex!==null)return false;
             // Block-on-block contacts would need a second implementation of the stacking-group
             // rule; the general solver already walks every edge.

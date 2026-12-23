@@ -309,6 +309,25 @@ final class ContainerCheck
         return $recomputed;
     }
 
+    /**
+     * A reported `gross_weight` is the container's tare plus what it holds. The billed weight of
+     * the shipping objectives is read from it, so a wrong one would carry a wrong score.
+     *
+     * @param mixed $packed @param Ordered<ItemSpec> $items @param list<ResultIssue> $issues
+     */
+    public static function checkGrossWeight($packed, ContainerSpec $spec, Ordered $items, array &$issues): void
+    {
+        $reported = Json::get($packed, 'gross_weight');
+        if ($reported === null) {
+            return;
+        }
+        $computed = Exact::add($spec->tareWeight, self::payloadOf($packed, $items));
+        $ticks = Json::get($reported, 'ticks');
+        if (!Json::equalsInt($ticks, $computed)) {
+            $issues[] = new ResultIssue('gross_weight_mismatch', PyFormat::str(Json::at($packed, 'id')) . ': reported ' . PyFormat::str($ticks) . ", computed {$computed}");
+        }
+    }
+
     /** `ceil(rate * 2(LW + LH + WH) / 1 m^2)`. @param int|string $rate @param array<int,int|string> $sides @return int|string */
     private static function perSquareMetreCeiling($rate, array $sides)
     {

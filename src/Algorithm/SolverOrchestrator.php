@@ -17,6 +17,17 @@ final class SolverOrchestrator
      * (`...:late_<type>:beam`), as Python's `LATE_TYPE_REFINEMENT_WIDTH`.
      */
     private const LATE_TYPE_REFINEMENT_WIDTH=4;
+    /**
+     * The most `items x containers` a block start after a complete lattice may scan. Every
+     * container a start opens walks the items still left, so the cost grows with items times
+     * containers; past this the lattice's own answer stands rather than spending the deadline.
+     */
+    private const BLOCK_START_SCAN_LIMIT=2_000_000;
+    /**
+     * The positions of the bound's vector that only rank packings of equal count and cost:
+     * unused volume and stack height.
+     */
+    private const GEOMETRIC_TIE_BREAKS=[3,4];
     /** @var array{config:PackingConfig,packed:list<PackedContainer>,states:array<int,ContainerState>,verdicts:array<string,bool>}|null */
     private ?array $supportDiagnostic=null;
     public function __construct(private array $customConstraints=[],private array $customOrders=[],private array $customSolvers=[],private ?CandidateScorer $candidateScorer=null,private ?ContainerSelector $containerSelector=null){}
@@ -34,17 +45,26 @@ final class SolverOrchestrator
      * fixed items, in the order they open (`FixedLoad`). Every start fills them first and keeps
      * them, whatever else it does.
      *
+     * `$objectiveBound` is the request's lower bound in the objective's score order
+     * (`ObjectiveBounds::forRequest`), or null where none is stated. A complete lattice that
+     * attains it ends the search (`latticeSettles`).
+     *
      * @param list<PackedContainer> $preloaded
+     * @param list<int>|null $objectiveBound
      */
-    public function solvePortfolio(array $items,array $containers,PackingConfig $config,Deadline $deadline,array $preloaded=[]):PortfolioRun
+    public function solvePortfolio(array $items,array $containers,PackingConfig $config,Deadline $deadline,array $preloaded=[],?array $objectiveBound=null):PortfolioRun
     {
         $starts=$this->starts($items,$config,$containers);
         $effortBudget=$config->effortBudget;
-        if($effortBudget!==null&&$effortBudget->maxRestarts!==null)$starts=array_slice($starts,0,$effortBudget->maxRestarts);
+        $cutBlocks=null;
+        if($effortBudget!==null&&$effortBudget->maxRestarts!==null){
+            foreach(array_slice($starts,$effortBudget->maxRestarts) as $start)if(self::isAddedBlockStart($start[0]))$cutBlocks=$start;
+            $starts=array_slice($starts,0,$effortBudget->maxRestarts);
+        }
         $run=$this->eligibleForConcurrentExecution($deadline,$config)&&count($starts)>1
-            ? ConcurrentStarts::solveConcurrent($this->bridge(),$this->candidateScorer,$items,$containers,$config,$deadline,$starts,$effortBudget,$preloaded)
-            : $this->solveSequential($items,$containers,$config,$deadline,$starts,$effortBudget,$preloaded);
-        return self::withoutABlockStartThatOnlyTies($run,$starts,$config);
+            ? ConcurrentStarts::solveConcurrent($this->bridge(),$this->candidateScorer,$items,$containers,$config,$deadline,$starts,$effortBudget,$preloaded,$objectiveBound,$cutBlocks)
+            : $this->solveSequential($items,$containers,$config,$deadline,$starts,$effortBudget,$preloaded,$objectiveBound,$cutBlocks);
+        return self::withoutABlockStartThatOnlyTies($run,$cutBlocks===null?$starts:[...$starts,$cutBlocks],$config);
     }
 
     /**
@@ -58,11 +78,14 @@ final class SolverOrchestrator
      */
     private static function withoutABlockStartThatOnlyTies(PortfolioRun $run,array $starts,PackingConfig $config):PortfolioRun
     {
-        if($starts===[])return $run;
-        [$solver,$orderName]=$starts[array_key_last($starts)];
-        if(!$solver instanceof HomogeneousBlockSolver||$solver->nodeLimit===null)return $run;
+        $added=null;
+        foreach($starts as [$solver,$orderName]){
+            if(!self::isAddedBlockStart($solver))continue;
+            $added=$solver->name().':'.$orderName;
+            break;
+        }
+        if($added===null)return $run;
         $scorer=ObjectiveRegistry::resolve($config->objective,$config);
-        $added=$solver->name().':'.$orderName;
         $bestOwn=null;
         foreach($run->solutions as $solution){
             if($solution->solverName===$added)continue;
@@ -75,6 +98,40 @@ final class SolverOrchestrator
             static fn(RawSolution $solution):bool=>$solution->solverName!==$added||$scorer->score($solution)->compare($bestOwn)<0,
         ));
         return new PortfolioRun($kept,$run->starts);
+    }
+
+    /**
+     * Whether a start is the block start the portfolio adds (`blockStart`), which carries its
+     * own node bound, rather than one the profile or the caller named. O(1).
+     */
+    private static function isAddedBlockStart(SingleContainerSolver $solver):bool
+    {
+        return $solver instanceof HomogeneousBlockSolver&&$solver->nodeLimit!==null;
+    }
+
+    /**
+     * Whether the search ends at a complete lattice answer.
+     *
+     * It does where the score attains the request's lower bound on every position that decides
+     * what is shipped and what it costs. The two geometric tie-breaks after them, unused volume
+     * and stack height, are not asked: no search runs for those alone. Without a bound nothing is
+     * proven. It also ends where the block start would scan past `BLOCK_START_SCAN_LIMIT`, which
+     * settles the time and not the question. O(n + c), the cost of scoring the answer.
+     *
+     * @param list<int>|null $objectiveBound
+     */
+    private static function latticeSettles(RawSolution $solution,PackingConfig $config,?array $objectiveBound):bool
+    {
+        $placed=0;
+        foreach($solution->containers as $container)$placed+=$container->placementCount();
+        if($placed*count($solution->containers)>self::BLOCK_START_SCAN_LIMIT)return true;
+        if($objectiveBound===null)return false;
+        $score=ObjectiveRegistry::resolve($config->objective,$config)->score($solution)->components;
+        foreach(ObjectiveBoundScope::OBJECTIVE_ORDERS[$config->objective] as $index=>$position){
+            if(in_array($position,self::GEOMETRIC_TIE_BREAKS,true))continue;
+            if($score[$index]>$objectiveBound[$index])return false;
+        }
+        return true;
     }
 
     /**
@@ -104,7 +161,27 @@ final class SolverOrchestrator
             && function_exists('stream_socket_pair');
     }
 
-    private function solveSequential(array $items,array $containers,PackingConfig $config,Deadline $deadline,array $starts,?EffortBudget $effortBudget,array $preloaded=[]):PortfolioRun
+    /**
+     * The starts and records with the last slot given to the block start a restart budget cut,
+     * after a complete lattice: no other start runs then, so the slot is free, and the budget
+     * buys the one start that can still improve the answer. A budget of one has no slot left.
+     *
+     * @param list<array{0:SingleContainerSolver,1:string,2:list<ItemInstance>}> $starts
+     * @param list<StartRecord> $records
+     * @param array{0:SingleContainerSolver,1:string,2:list<ItemInstance>}|null $cutBlocks
+     * @return array{list<array{0:SingleContainerSolver,1:string,2:list<ItemInstance>}>,list<StartRecord>}
+     */
+    private static function withCutBlocks(array $starts,array $records,?array $cutBlocks):array
+    {
+        $last=count($starts)-1;
+        if($cutBlocks!==null&&$last>0){
+            $starts[$last]=$cutBlocks;
+            $records[$last]=new StartRecord($cutBlocks[0]->name().':'.$cutBlocks[1],false,false,false);
+        }
+        return [$starts,$records];
+    }
+
+    private function solveSequential(array $items,array $containers,PackingConfig $config,Deadline $deadline,array $starts,?EffortBudget $effortBudget,array $preloaded=[],?array $objectiveBound=null,?array $cutBlocks=null):PortfolioRun
     {
         $results=[];
         $records=array_map(
@@ -113,8 +190,11 @@ final class SolverOrchestrator
         );
         $completed=[];
         $weights=self::sliceWeights($starts);
-        foreach($starts as $position=>[$solver,$orderName,$order]){
+        $onlyBlocksLeft=false;
+        for($position=0;$position<count($starts);$position++){
+            [$solver,$orderName,$order]=$starts[$position];
             if($deadline->expired())break;
+            if($onlyBlocksLeft&&!self::isAddedBlockStart($solver))continue;
             if(str_starts_with($orderName,'neighborhood:')||str_ends_with($orderName,':beam')){
                 $staged=QualityStages::stagedStart($orderName,$results,$completed,$config);
                 if($staged===null)continue;
@@ -123,7 +203,7 @@ final class SolverOrchestrator
             $stats=new SearchStats();
             $startsLeft=\array_sum(\array_slice($weights,$position));
             $budget=self::startBudget($deadline,$effortBudget,$stats,$startsLeft,self::runsUnsliced($solver)?$startsLeft:$weights[$position]);
-            $startConfig=self::startConfig($orderName,$config);
+            $startConfig=self::startConfig($orderName,$config,$solver);
             [$packed,$unpacked,$exhaustive,$reached,$dominantLattice]=$this->acrossContainers($solver,$order,$containers,$startConfig,$stats,$budget,$preloaded);
             [$wallReached,$effortReached]=self::limitsReached($reached,$budget->effortStopped(),$budget->remainingNs());
             $unpacked=self::effortLimited($unpacked,$effortReached);
@@ -131,33 +211,25 @@ final class SolverOrchestrator
             $results[]=new RawSolution($id,$packed,$unpacked,$stats,$wallReached,$effortReached,$exhaustive);
             $completed[$id]=[$solver,$orderName,$order];
             $records[$position]=new StartRecord($id,true,!$reached,$reached);
-            // A single item type's densest possible packing is the regular lattice grid
-            // just tried: no *default-scored* solver in this portfolio can place it in
-            // fewer containers or less unused volume/height once it has placed
-            // everything, so remaining starts -- typically a slow per-candidate search
-            // that treats every instance separately -- can only spend what is left of
-            // the deadline on an answer that is provably no better. A custom
-            // CandidateScorer is excluded from this: it is an explicit request for a
-            // specific placement behaviour the numeric objective does not capture, and
-            // grid's arithmetic cannot honour it at all, so skipping the scorer's own
-            // solver here would silently ignore what the caller asked for (the same
-            // "custom scorer always wins" rule docs/OBJECTIVE.md states for the
-            // objective itself).
+            // A complete lattice ends the search where it attains the request's bound, and
+            // elsewhere leaves the added block start alone to run: it can fill the strip a
+            // lattice leaves, and it is bounded, where a per-item search spends
+            // what is left of the deadline. A custom CandidateScorer is excluded:
+            // it asks for a placement behaviour the numeric objective does not capture and the
+            // lattice arithmetic cannot honour (docs/OBJECTIVE.md).
             //
-            // That claim only holds when the lattice arithmetic was actually used:
-            // `GridSolver::packOne` silently delegates to `ExtremePointSolver` per
-            // container when the lattice cannot express that container's rules (or,
-            // for a mixed-type request, when a caller names "grid" explicitly via
-            // `config->solvers` and bypasses the orchestrator's own homogeneity check).
-            // A delegated result is an ordinary beam-search answer, not a proven
-            // optimum -- short-circuiting on it discarded a genuinely better start
-            // whenever the delegate happened to finish (which, being time-bound, was
-            // itself budget-dependent), producing a *worse* chosen packing from a
-            // *larger* time budget. `$dominantLattice` is true only when
-            // every container this start packed actually went through the lattice.
-            if($dominantLattice&&$unpacked===[]&&$this->candidateScorer===null)break;
+            // `$dominantLattice` is true only when every container this start packed went through
+            // the lattice. `GridSolver::packOne` delegates to `ExtremePointSolver` where the
+            // lattice cannot express a container's rules, and a delegated result is an ordinary
+            // search answer whose completion depends on the budget: stopping on it chose a
+            // *worse* packing from a *larger* time budget.
+            if($dominantLattice&&$unpacked===[]&&$this->candidateScorer===null){
+                if(self::latticeSettles($results[array_key_last($results)],$config,$objectiveBound))break;
+                $onlyBlocksLeft=true;
+                [$starts,$records]=self::withCutBlocks($starts,$records,$cutBlocks);
+            }
         }
-        return $this->finishPortfolio($items,$containers,$deadline,$results,$records,$preloaded);
+        return $this->finishPortfolio($items,$containers,$config,$deadline,$results,$records,$preloaded);
     }
 
     /**
@@ -212,7 +284,7 @@ final class SolverOrchestrator
         );
     }
 
-    private function finishPortfolio(array $items,array $containers,Deadline $deadline,array $results,array $records,array $preloaded=[]):PortfolioRun
+    private function finishPortfolio(array $items,array $containers,PackingConfig $config,Deadline $deadline,array $results,array $records,array $preloaded=[]):PortfolioRun
     {
         $globalDeadline=$deadline->expired();
         $records=array_map(
@@ -222,7 +294,7 @@ final class SolverOrchestrator
         if($results===[]){
             $fallbackId='portfolio:fallback';
             $results[] = new RawSolution($fallbackId,$preloaded,array_map(
-                fn($i)=>new UnpackedItem($i,...$this->unpackedReason($i,$containers,true)),
+                fn($i)=>new UnpackedItem($i,...$this->unpackedReason($i,$containers,$config,true)),
                 $items,
             ),new SearchStats(),true);
             $records[]=new StartRecord($fallbackId,true,true,false,false,$globalDeadline);
@@ -242,12 +314,14 @@ final class SolverOrchestrator
 
     /** @param list<Container> $containers */
     /** @return array{0:string,1:list<string>} */
-    private function unpackedReason(ItemInstance $item,array $containers,bool $reached):array
+    private function unpackedReason(ItemInstance $item,array $containers,PackingConfig $config,bool $reached):array
     {
         $dimension=false;$weight=false;
+        // Asked of the envelope, as the search and the validator ask it: an item too large only
+        // with its clearance is too large in every rotation, not restricted to a wrong one.
         foreach($containers as $container){
             foreach($item->dimensions()->uniqueRotations($item->item->allowedRotations) as [,$dimensions])
-                if(self::fitsAlone($container,$dimensions)){$dimension=true;break 2;}
+                if(self::fitsAlone($container,$dimensions->expand($config->clearance))){$dimension=true;break 2;}
         }
         // Same geometric check with every physical orientation allowed, not only the
         // item's own restricted set -- distinguishes "genuinely too big in any
@@ -257,7 +331,7 @@ final class SolverOrchestrator
         $fitsAnyRotation=false;
         foreach($containers as $container){
             foreach($item->dimensions()->uniqueRotations(Rotation::all()) as [,$dimensions])
-                if(self::fitsAlone($container,$dimensions)){$fitsAnyRotation=true;break 2;}
+                if(self::fitsAlone($container,$dimensions->expand($config->clearance))){$fitsAnyRotation=true;break 2;}
         }
         foreach($containers as $container)
             if($container->maxPayload===null||$item->weight()->ticks<=$container->maxPayload->ticks){$weight=true;break;}
@@ -409,30 +483,36 @@ final class SolverOrchestrator
     }
 
     /**
-     * The block start `fast` and `balanced` add to their own, or `null`.
+     * The block start the portfolio adds to the profile's own, or `null`.
      *
      * Single-type blocks fill a carton load in milliseconds where a per-item search
      * spends its whole budget, so the low-latency profiles run them as one more start
      * and let the score decide. Only where the lattice can express the whole request:
      * a start that fell back to the per-item solver would repeat one already in the
-     * portfolio. One item type is `GridSolver`'s case, and it is exact there.
+     * portfolio. Every profile adds it to a request `GridSolver` takes: one lattice per
+     * container is not always the densest packing of a type that is not a cube, and the
+     * strip it leaves can hold turned copies.
      *
      * @param list<ItemInstance> $items
      * @param list<Container> $containers
      */
     private function blockStart(array $items,PackingConfig $config,array $containers):?HomogeneousBlockSolver
     {
+        if($config->solvers!==[]||$this->customSolvers!==[]||$this->customConstraints!==[])return null;
+        $fungible=(new GridSolver())->supports($items);
         $fast=$config->profile===SolverProfile::Fast;
-        if((!$fast&&$config->profile!==SolverProfile::Balanced)||$config->solvers!==[])return null;
-        if($this->customSolvers!==[]||$this->customConstraints!==[])return null;
-        $types=[];foreach($items as $instance)$types[$instance->item->id]=true;
-        if(count($types)<2)return null;
+        if(!$fast&&$config->profile!==SolverProfile::Balanced&&!$fungible)return null;
         // A lattice takes whichever type fills best; it cannot honour a caller's say over
         // which item goes first, so it stays out when the items do not all lead alike.
-        $lead=ItemOrdering::lead($items[0],$config);
-        foreach($items as $instance)if(ItemOrdering::lead($instance,$config)!=$lead)return null;
-        // One enumeration, the one the objective ranks by: `fast` is latency-bound.
-        $modes=!$fast?HomogeneousBlockSolver::MODES:($config->objective==='maximum_volume'?['volume']:['count']);
+        $lead=null;
+        foreach($items as $instance){
+            $own=ItemOrdering::lead($instance,$config);
+            if($lead!==null&&$own!=$lead)return null;
+            $lead=$own;
+        }
+        // `fast` is latency-bound, and where every item is the same box the most pieces are also
+        // the most volume: one enumeration, the one the objective ranks by.
+        $modes=!$fast&&!$fungible?HomogeneousBlockSolver::MODES:($config->objective==='maximum_volume'?['volume']:['count']);
         $solver=new HomogeneousBlockSolver([],null,$modes,HomogeneousBlockSolver::START_NODE_LIMIT);
         if($containers===[])return null;
         foreach($containers as $container)if(!$solver->supports($container,$items,$config))return null;
@@ -453,18 +533,18 @@ final class SolverOrchestrator
             foreach($chosen as [$name,$order])$starts[]=[$solver,$name,$order];
         }
         // Last, so a restart budget drops it first and the profile's own starts keep theirs.
-        if($orders!==[]&&($blocks=$this->blockStart($items,$config,$containers))!==null)$starts[]=[$blocks,...$orders[0]];
-        if($config->containerPlanBeamWidth<=1||$config->profile!==SolverProfile::Quality)return $starts;
+        $added=$orders!==[]&&($blocks=$this->blockStart($items,$config,$containers))!==null?[[$blocks,...$orders[0]]]:[];
+        if($config->containerPlanBeamWidth<=1||$config->profile!==SolverProfile::Quality)return array_merge($starts,$added);
         $greedy=array_map(static fn(array $start):array=>$start[0]->name()==='homogeneous_blocks'?$start:[$start[0],$start[1].':greedy',$start[2]],$starts);
         $extreme=null;foreach($starts as $start)if($start[0]->name()==='extreme_points'){$extreme=$start;break;}
-        if($extreme===null)return $greedy;
+        if($extreme===null)return array_merge($greedy,$added);
         // The same stages as Python -- every greedy order, then each item type moved
         // last in the best greedy order, then one wide refinement of the best order found.
         // The placeholder orders are replaced when the stage runs (`stagedStart`).
         $types=array_values(array_unique(array_map(static fn(ItemInstance $instance):string=>$instance->item->id,$items)));
         usort($types,'strcmp');
         $neighborhoods=array_map(static fn(string $type):array=>[$extreme[0],'neighborhood:'.$type,$extreme[2]],$types);
-        return array_merge($greedy,$neighborhoods,[[$extreme[0],'best:beam',$extreme[2]]]);
+        return array_merge($greedy,$neighborhoods,[[$extreme[0],'best:beam',$extreme[2]]],$added);
     }
 
     /**
@@ -495,8 +575,10 @@ final class SolverOrchestrator
     }
 
     /** The configuration one portfolio start searches with, as Python's `_start_config`. */
-    private static function startConfig(string $orderName,PackingConfig $config):PackingConfig
+    private static function startConfig(string $orderName,PackingConfig $config,?SingleContainerSolver $solver=null):PackingConfig
     {
+        // One plan, as `balanced` runs it by default: the added block start is there to be cheap.
+        if($config->profile===SolverProfile::Quality&&$solver!==null&&self::isAddedBlockStart($solver))return QualityStages::searchWidth($config,$config->maxCandidatesPerItem,1,1);
         if(self::runsGreedy($orderName))return QualityStages::searchWidth($config,1,1,1);
         if(str_ends_with($orderName,':beam')&&str_contains($orderName,':late_')){
             return QualityStages::searchWidth(
@@ -703,18 +785,24 @@ final class SolverOrchestrator
         }
         $plan=$this->greedyPlan($solver,$items,$containers,$config,$stats,$deadline,$opened,$reached,false);
         $selector=$this->containerSelector??new DefaultContainerSelector();
-        if($config->objective==='lowest_cost'&&$selector instanceof DefaultContainerSelector&&!$plan[3]&&!$deadline->expired()&&self::projectedCostCanBeat($plan[0],$containers)){
+        // A limit that stops the second plan leaves the first one standing and marks the start as
+        // cut: with more budget the second might have cost less, and only that flag says so.
+        $cut=false;
+        if($config->objective==='lowest_cost'&&$selector instanceof DefaultContainerSelector&&!$plan[3]&&self::projectedCostCanBeat($plan[0],$containers)){
             $projected=$this->greedyPlan($solver,$items,$containers,$config,$stats,$deadline,$opened,$reached,true);
-            if(!$projected[3]&&self::greedyScore($projected,$config)<self::greedyScore($plan,$config))$plan=$projected;
+            $cut=$projected[3];
+            if(!$cut&&self::greedyScore($projected,$config)<self::greedyScore($plan,$config))$plan=$projected;
         }
         [$packed,$remaining,$exhaustive,$reached,$dominantLattice]=$plan;
         $unpacked=[];$opened=self::openedByType($packed);
         foreach($remaining as $i){
-            [$reason,$details]=$this->unpackedReason($i,$containers,$reached);
+            [$reason,$details]=$this->unpackedReason($i,$containers,$config,$reached);
             if($reason==='no_feasible_placement'&&$this->supportIsTheBlocker($i,$packed,$config))$reason='insufficient_support';
             if($reason==='no_feasible_placement')$reason=self::limitReason($i,$containers,$opened,$config)??$reason;
             $unpacked[]=new UnpackedItem($i,$reason,$details);
         }
+        // The reasons above describe the plan that is kept, which ran to its end.
+        if($cut){$exhaustive=false;$reached=true;}
         // `RawSolution::$exhaustive` is a hint for extension scorers, not a proof: the result's
         // `optimal` status comes only from attaining the lower bound (`Packer::statedOptimality`).
         $proven=$exhaustive&&!$reached&&$unpacked===[]&&count($packed)===1;
