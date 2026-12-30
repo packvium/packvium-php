@@ -4,6 +4,27 @@ What changed in `packvium/packvium` on Packagist, release by release. The format
 [Keep a Changelog](https://keepachangelog.com/1.1.0/) and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.15.0]
+
+Budgeted orders are finished, and commerce accepts numeric names. No API change.
+
+### Fixed
+
+- An order whose `effort_budget` ran out is finished by one bounded step instead of left with units
+  behind.
+- `validate` did not end on two numbers past the range of a double.
+- Commerce prices zones and accessorials whose names are numbers, and accepts a context field
+  named `"0"`.
+
+### Changed
+
+- An execution plan reads `12.0` as 12.
+- Commerce writes U+2028 and U+2029 literally in the canonical output, so a stored result that
+  holds one gets other bytes.
+- A fraction with more than 4,300 digits on a side is refused.
+- The board of a made-to-measure box counts in the weight ceiling of 2^63 − 1 ticks. A
+  request past it is refused by name.
+
 ## [1.14.1]
 
 Fixes found in 1.14.0 and earlier code. No API change.

@@ -80,7 +80,10 @@ final readonly class Document
                 ['minimum_charge_minor', 'fuel_surcharge_permille', 'accessorials'],
             );
             $costs = [];
-            $zones = Shape::map($fields['cost_per_dimensional_kg_minor'], "{$path}.cost_per_dimensional_kg_minor");
+            // PHP keeps an object of zones "0" to "n-1" as a list, so any array is read as that object:
+            // refusing a real list would refuse the valid tariff with it.
+            $zones = $fields['cost_per_dimensional_kg_minor'];
+            if (!is_array($zones)) { Shape::fail("{$path}.cost_per_dimensional_kg_minor", 'expected an object'); }
             // Validated in code-point order of the zone key (PHP turns numeric-looking keys into ints),
             // so the first error never depends on the order a language iterates the mapping in.
             $zoneKeys = array_map('strval', array_keys($zones));

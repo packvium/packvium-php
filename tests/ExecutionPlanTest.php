@@ -284,7 +284,7 @@ final class ExecutionPlanTest extends TestCase
     {
         // Python's `str(value)`, quoted: a cast used to turn 12.7 into 12 and "12" into 12.
         $cases = [
-            "'12.7'" => 12.7, "'12.0'" => 12.0, "'12'" => '12', "'True'" => true,
+            "'12.7'" => 12.7, "'1e+16'" => 1e16, "'12'" => '12', "'True'" => true,
             "'False'" => false, "'None'" => null, "\"['nested']\"" => ['nested'],
         ];
         foreach ($cases as $spelling => $ticks) {
@@ -295,6 +295,13 @@ final class ExecutionPlanTest extends TestCase
                 static fn() => Plan::placementReference(0, $placement)
             );
         }
+    }
+
+    public static function testAWholeFloatTickIsThatInteger(): void
+    {
+        $placement = self::placement('cube', 0, 0, 0);
+        $placement['position']['x']['ticks'] = 12.0;
+        self::assertSame(12, Plan::placementReference(0, $placement)['position_ticks']['x']);
     }
 
     public static function testAMissingFieldIsNamedByItsPathInsideThePlacement(): void

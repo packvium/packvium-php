@@ -93,6 +93,8 @@ final class Ratio
     /**
      * Python's `float(fraction)`: the nearest double, ties to even. The quotient is taken to 53
      * significant bits exactly and the remainder decides the last one.
+     *
+     * @throws MalformedResult when the fraction is past the largest double, where Python raises.
      */
     public function toFloat(): float
     {
@@ -113,8 +115,8 @@ final class Ratio
     /** @param int|string $numerator @param int|string $denominator */
     private static function nearestDouble($numerator, $denominator): float
     {
-        // Scale so the quotient has exactly 53 bits; the float estimate only picks the start.
-        $shift = 52 - (int)\floor(\log((float)$numerator, 2) - \log((float)$denominator, 2));
+        // Scale so the quotient has exactly 53 bits; the logarithms only pick the start.
+        $shift = 52 - (int)\floor(self::binaryLogarithm($numerator) - self::binaryLogarithm($denominator));
         for (;;) {
             [$scaledNumerator, $scaledDenominator] = $shift >= 0
                 ? [Exact::mul($numerator, Exact::powerOfTwo($shift)), $denominator]
@@ -139,6 +141,23 @@ final class Ratio
                 --$shift;
             }
         }
-        return (float)$quotient * \pow(2.0, -$shift);
+        $value = (float)$quotient * \pow(2.0, -$shift);
+        if (\is_infinite($value)) {
+            throw MalformedResult::shape('integer division result too large for a float');
+        }
+        return $value;
+    }
+
+    /**
+     * log2 of a positive integer from its length and leading digits, so that one past the range
+     * of a double still has a finite logarithm.
+     *
+     * @param int|string $value
+     */
+    private static function binaryLogarithm($value): float
+    {
+        $digits = (string)$value;
+        $leading = \substr($digits, 0, 15);
+        return \log((float)$leading, 2) + (\strlen($digits) - \strlen($leading)) * \log(10.0, 2);
     }
 }

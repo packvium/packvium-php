@@ -104,7 +104,9 @@ final class Api
         Shape::keys($request, 'request', ['scope', 'context'], ['as_of', 'rule_versions']);
         $pin = self::exactlyOne($request, 'request', ['as_of', 'rule_versions']);
         $scope = Shape::enumCase(PolicyScope::class, $request['scope'], 'request.scope');
-        $context = Shape::exactMap(Shape::map($request['context'], 'request.context'), 'request.context');
+        // PHP keeps an object of fields "0" to "n-1" as a list, so any array is read as that object.
+        if (!is_array($request['context'])) { Shape::fail('request.context', 'expected an object'); }
+        $context = Shape::exactMap($request['context'], 'request.context');
 
         try {
             $decision = self::decide($loaded->policies, $scope, $context, $request, $pin);
@@ -149,7 +151,7 @@ final class Api
     {
         return (string)json_encode(
             self::sortKeys($result),
-            JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR,
+            JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR,
         );
     }
 

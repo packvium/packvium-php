@@ -148,4 +148,28 @@ final class UnitTest extends TestCase
         self::assertSame(1_600_000, Length::parse(['value' => 100.0, 'unit' => 'mm'])->ticks);
         self::assertSame(800_000_000, Weight::parse(['value' => 100.0, 'unit' => 'g'])->ticks);
     }
+
+    /**: the value is read from both sides, however long, up to 4300 digits a side. */
+    public static function testAFractionWithLongSidesIsReadAsItsValue(): void
+    {
+        $zeros = static fn (string $digits, int $count): string => $digits . \str_repeat('0', $count);
+        foreach ([
+            [$zeros('2', 63) . '/' . $zeros('1', 63), 32_000],
+            [$zeros('5', 64) . '/' . $zeros('1', 64), 80_000],
+            [$zeros('2', 70) . '/' . $zeros('1', 70), 32_000],
+            [$zeros('5', 64) . '/' . $zeros('1', 60) . ' ticks', 50_000],
+            [$zeros('9', 59) . '/' . $zeros('9', 64), 0],
+            ['1 ' . $zeros('1', 70) . '/' . $zeros('2', 70), 24_000],
+            [$zeros('15', 70) . '/' . $zeros('1', 71) . ' ticks', 2],
+            [$zeros('2', 4299) . '/' . $zeros('1', 4299), 32_000],
+            ['1/' . $zeros('1', 5000), 0],
+            ['0/' . $zeros('1', 5000), 0],
+        ] as [$text, $ticks]) {
+            self::assertSame($ticks, Length::parse($text)->ticks);
+        }
+        foreach (['', '1 '] as $whole) {
+            $text = $whole . $zeros('1', 4300) . '/' . $zeros('2', 4300);
+            self::assertThrows(InvalidArgumentException::class, static fn () => Length::parse($text));
+        }
+    }
 }

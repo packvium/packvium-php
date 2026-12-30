@@ -9,7 +9,7 @@ use Packvium\Extension\{CandidateScorer,ContainerSelector,DefaultCandidateScorer
 use Packvium\Result\StartRecord;
 use Packvium\Support\{BigInt,ExactGeometry,ExactInteger,StableSorter};
 use Packvium\Objective\{LandedCostSolutionScorer,ObjectiveRegistry};
-use Packvium\Algorithm\Internal\{ConcurrentStarts,ContainerPlanBeam,MadeToMeasureTrial,PalletTrial,QualityStages};
+use Packvium\Algorithm\Internal\{ConcurrentStarts,ContainerPlanBeam,MadeToMeasureTrial,OrderFinishing,PalletTrial,QualityStages};
 final class SolverOrchestrator
 {
     /**
@@ -298,6 +298,8 @@ final class SolverOrchestrator
                 $items,
             ),new SearchStats(),true);
             $records[]=new StartRecord($fallbackId,true,true,false,false,$globalDeadline);
+        }elseif($config->effortBudget!==null){
+            $results=OrderFinishing::finishBest($this->bridge(),$results,$containers,$this->customConstraints,$this->candidateScorer,$this->containerSelector??new DefaultContainerSelector(),$config,$deadline,count($preloaded));
         }
         return new PortfolioRun($results,$records);
     }
@@ -654,7 +656,7 @@ final class SolverOrchestrator
             ['small_volume',static fn(ItemInstance $i):array=>[...ItemOrdering::lead($i,$config),...$i->dimensions()->volumeKey(),$i->dimensions()->maxEdge(),$i->id()]],
         ];
         $largeFirst=[
-            ['volume',static fn(ItemInstance $i):array=>[...ItemOrdering::lead($i,$config),...$i->dimensions()->descendingVolumeKey(),-$i->dimensions()->maxEdge(),-$i->weight()->ticks,$i->id()]],
+            ['volume',static fn(ItemInstance $i):array=>ItemOrdering::volumeKey($i,$config)],
             ['base_area',static fn(ItemInstance $i):array=>[...ItemOrdering::lead($i,$config),...ExactInteger::descendingKey(ExactGeometry::baseArea($i->dimensions())),...$i->dimensions()->descendingVolumeKey(),$i->id()]],
             ['weight',static fn(ItemInstance $i):array=>[...ItemOrdering::lead($i,$config),-$i->weight()->ticks,...$i->dimensions()->descendingVolumeKey(),$i->id()]],
             ['constrained',static fn(ItemInstance $i):array=>[...ItemOrdering::lead($i,$config),count($i->item->allowedRotations),-$i->item->minimumSupportRatio,...$i->dimensions()->descendingVolumeKey(),$i->id()]],

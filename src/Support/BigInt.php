@@ -130,11 +130,13 @@ final class BigInt
      *
      * Below 2^50 the float estimate is within a few units of the floor, so the correction
      * takes a step or two; a larger quotient falls back to digit-by-digit long division.
+     * So does NaN, the estimate of two numbers past the range of a float. It is asked for by
+     * name: OPcache rewrites `!($x < $y)` to `$x >= $y`, which NaN does not meet.
      */
     private static function divideByEstimate(string $a, string $b): string
     {
         $estimate = floor((float)$a / (float)$b);
-        if (!($estimate < 2 ** 50)) { return self::longDivide($a, $b); }
+        if (is_nan($estimate) || $estimate >= 2 ** 50) { return self::longDivide($a, $b); }
         $quotient = (int)$estimate;
         $product = self::multiply($quotient, $b);
         while (self::compare($product, $a) > 0) { --$quotient; $product = self::subtract($product, $b); }

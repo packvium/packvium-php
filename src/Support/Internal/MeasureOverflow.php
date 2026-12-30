@@ -4,7 +4,7 @@ namespace Packvium\Support\Internal;
 
 use InvalidArgumentException;
 use Packvium\Unit\{Length,Rounding,Weight};
-use Packvium\Support\{BigInt,JsonValue,MeasureReading,RationalParser,RequestRules};
+use Packvium\Support\{BigInt,JsonValue,MeasureReading,ObjectRefusal,RationalParser,RequestRules};
 
 /**
  * `MeasureReading`'s exact reading of a measure the native parser overflowed on,
@@ -15,6 +15,16 @@ use Packvium\Support\{BigInt,JsonValue,MeasureReading,RationalParser,RequestRule
 final class MeasureOverflow
 {
     private const SPACE_CLASS = "[ \\t\\n\\r\\x0B\\x0C]";
+
+    /** Past this many significant digits a whole number is above every admitted maximum. */
+    private const SIGNIFICANT_DIGITS = 64;
+    /** The longest side of a fraction read exactly: what Python's `int` converts. */
+    private const MAX_FRACTION_DIGITS = 4300;
+    /**
+     * Sides whose lengths differ by more digits than this name a value past every maximum, or one
+     * that rounds to no tick, in every unit: the largest multiplier has ten digits.
+     */
+    private const DECISIVE_DIGIT_GAP = 40;
 
     /** The unit suffixes `Length::parse` and `Weight::parse` split off a string measure. */
     private const SUFFIXES = [
@@ -116,16 +126,47 @@ final class MeasureOverflow
     {
         $negative = \str_starts_with($text, '-');
         if (\preg_match('/^[+-]?(\d+)' . self::SPACE_CLASS . '+(\d+)' . self::SPACE_CLASS . '*\/' . self::SPACE_CLASS . '*(\d+)\z/', $text, $m)) {
-            return self::signed($negative, BigInt::add(BigInt::multiply(self::digits($m[1]), self::digits($m[3])), self::digits($m[2])), $m[3]);
+            [$numerator, $denominator] = self::fractionSides($m[2], $m[3]);
+            return self::signed($negative, BigInt::add(BigInt::multiply(self::saturated(self::digits($m[1])), $denominator), $numerator), $denominator);
         }
         if (\preg_match('/^[+-]?(\d+)' . self::SPACE_CLASS . '*\/' . self::SPACE_CLASS . '*(\d+)\z/', $text, $m)) {
-            return self::signed($negative, $m[1], $m[2]);
+            return self::signed($negative, ...self::fractionSides($m[1], $m[2]));
         }
         if (\preg_match('/^[+-]?(\d+)(?:\.(\d+))?\z/', $text, $m)) {
             $fraction = $m[2] ?? '';
             return self::signed($negative, $m[1] . $fraction, '1' . \str_repeat('0', \strlen($fraction)));
         }
         return null;
+    }
+
+    /**
+     * The two sides of a written fraction, whose quotient is the value's own.
+     *
+     * @return array{0:string,1:string}
+     * @throws ObjectRefusal past `MAX_FRACTION_DIGITS`
+     */
+    private static function fractionSides(string $numerator, string $denominator): array
+    {
+        $numerator = self::digits($numerator);
+        $denominator = self::digits($denominator);
+        $longer = \max(\strlen($numerator), \strlen($denominator));
+        if ($numerator === '0' || $denominator === '0' || $longer <= self::SIGNIFICANT_DIGITS) {
+            return [$numerator, $denominator];
+        }
+        $gap = \strlen($numerator) - \strlen($denominator);
+        if (\abs($gap) > self::DECISIVE_DIGIT_GAP) {
+            return $gap > 0 ? [self::saturated($numerator), '1'] : ['1', self::saturated($denominator)];
+        }
+        if ($longer > self::MAX_FRACTION_DIGITS) {
+            throw new ObjectRefusal('wrong_type', \sprintf('A fraction has more than %d digits on a side', self::MAX_FRACTION_DIGITS));
+        }
+        return [$numerator, $denominator];
+    }
+
+    /** `$digits`, or `10^SIGNIFICANT_DIGITS` for a longer number. */
+    private static function saturated(string $digits): string
+    {
+        return \strlen($digits) > self::SIGNIFICANT_DIGITS ? '1' . \str_repeat('0', self::SIGNIFICANT_DIGITS) : $digits;
     }
 
     /** @return array{0:bool,1:string,2:string}|null */

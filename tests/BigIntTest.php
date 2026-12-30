@@ -51,6 +51,27 @@ final class BigIntTest extends TestCase
         self::assertTrue($divideByZero, 'divide must reject a zero divisor');
 
         self::agreesWithDigitByDigitArithmetic();
+        self::endsPastTheRangeOfAFloat();
+    }
+
+    /**
+     * Both numbers are infinite as floats, so the estimate is NaN. The guard for it once
+     * failed only under OPcache's optimizer, hence a process of its own with OPcache on, and a
+     * time limit, because the failure was a loop that did not end.
+     */
+    private static function endsPastTheRangeOfAFloat(): void
+    {
+        $dividend = '1' . str_repeat('7', 329);
+        $divisor = '1' . str_repeat('3', 321);
+        $script = 'set_time_limit(20); require "autoload.php"; echo Packvium\Support\BigInt::divide($argv[1], $argv[2]);';
+        $command = [PHP_BINARY, '-d', 'opcache.enable_cli=1', '-d', 'opcache.file_update_protection=0', '-r', $script, $dividend, $divisor];
+        $process = proc_open($command, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, dirname(__DIR__));
+        self::assertTrue(is_resource($process), 'could not start PHP');
+        $output = stream_get_contents($pipes[1]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_close($process);
+        self::assertSame(self::slowDivide($dividend, $divisor), $output);
     }
 
     /**
