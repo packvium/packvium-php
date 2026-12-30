@@ -70,7 +70,7 @@ final class RequestObjects
         self::routesBesidePallets($items, $containers);
         RequestRules::totalWeight(
             \array_map(static fn(Item $item): array => [$item->weight->ticks, $item->quantity], $items),
-            \array_map(static fn(Container $container): int => $container->tareWeight->ticks, $containers),
+            \array_map([self::class, 'heaviestTare'], $containers),
         );
         RequestRules::totalMoneyMinor(
             \array_sum(\array_map(static fn(Item $item): int => $item->quantity, $items)),
@@ -109,12 +109,21 @@ final class RequestObjects
             $stock[] = [$container->quantity, BigInt::add(
                 RequestRules::dimensionalWeightTicks($box, $divisor, $config->dimensionalWeightLengthUnit,
                     $config->dimensionalWeightWeightUnit),
-                (string) $container->tareWeight->ticks,
+                self::heaviestTare($container),
             )];
         }
         RequestRules::totalBilledWeight(
             \array_sum(\array_map(static fn(Item $item): int => $item->quantity, $items)), $itemWeight, $stock,
             $config->maxContainers);
+    }
+
+    /** The declared tare, or with a machine its largest box's, as the JSON rules read it. */
+    private static function heaviestTare(Container $container): string
+    {
+        $machine = $container->madeToMeasure;
+        return $machine === null
+            ? (string) $container->tareWeight->ticks
+            : RequestRules::largestBoxTare($machine->tarePerSquareMetre, $container->tareWeight->ticks, self::sides($container->innerDimensions));
     }
 
     /** @return array{0:?int,1:string,2:string} */

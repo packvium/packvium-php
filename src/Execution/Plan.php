@@ -116,20 +116,21 @@ final class Plan
 
     /**
      * A score entry or a coordinate in ticks, refused unless it is an exact integer: never a
-     * boolean, a numeric string or a float, `12.0` included, as Python's `isinstance(value, int)`
-     * reads them. A cast turned 12.7 into 12 and "12" into 12, so a malformed result produced a
+     * boolean, a numeric string or a fraction. A whole float (`12.0`) is that integer, because
+     * JavaScript cannot tell the two apart once the text is parsed. A cast turned 12.7 into 12 and "12" into 12, so a malformed result produced a
      * different reference instead of a refusal. O(1).
      *
      * @param mixed $value
      */
     private static function exactInteger($value, string $what): int
     {
-        if (!\is_int($value)) {
+        $integer = \is_float($value) ? JsonValue::integer($value) : $value;
+        if (!\is_int($integer)) {
             throw new ExecutionPlanException(
                 "$what must be an exact integer, got " . PyFormat::repr(PyFormat::str($value))
             );
         }
-        return $value;
+        return $integer;
     }
 
     /**

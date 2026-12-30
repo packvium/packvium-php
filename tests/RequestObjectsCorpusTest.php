@@ -167,6 +167,7 @@ final class RequestObjectsCorpusTest extends TestCase
         'item-side-beyond-native-integers' => self::TYPED,
         'item-side-vast-mixed-fraction' => self::TYPED,
         'item-side-vast-with-a-unit-suffix' => self::TYPED,
+        'item-length-fraction-far-longer-numerator' => self::TYPED,
         'item-side-5000-digits' => self::TYPED,
         'item-side-5000-digit-numerator' => self::TYPED,
         'obstacle-additional-boxes-not-list' => 'an Obstacle holds its additional boxes as a list',
@@ -266,7 +267,7 @@ final class RequestObjectsCorpusTest extends TestCase
     ];
 
     /** Pinned, so the skip set cannot grow without this line changing too. */
-    private const SKIPPED = 202;
+    private const SKIPPED = 203;
 
     public static function testTheSkipSetIsPinnedAndNamesOnlyCorpusCases(): void
     {

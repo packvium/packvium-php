@@ -88,7 +88,8 @@ final class Tariff
             if ($cost < 0) { throw new \InvalidArgumentException('cost_per_dimensional_kg_minor entries cannot be negative'); }
         }
         foreach ($accessorials as $key => $charge) {
-            if ($key !== $charge->accessorialId) {
+            // PHP keeps the key "5" as the integer 5.
+            if ((string)$key !== $charge->accessorialId) {
                 throw new \InvalidArgumentException('accessorials key must match its own accessorial_id: ' . $key);
             }
         }

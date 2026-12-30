@@ -104,7 +104,7 @@ final class RequestRules
         self::totalWeight(\array_map(
             static fn($item): array => [self::weightOf($item, 'weight'), (int) (JsonValue::get($item, 'quantity') ?? 1)],
             $items,
-        ), \array_map(static fn($container): int => self::weightOf($container, 'tare_weight'), $containers));
+        ), \array_map(static fn($container): string => self::heaviestTare($container, $unit), $containers));
         self::totalMoney($items, $containers, $unit);
         self::totalItemUnits(\array_map(static fn($item): int => (int) (JsonValue::get($item, 'quantity') ?? 1), $items));
         self::totalBilled(JsonValue::get($request, 'configuration'), $items, $containers, $unit);
@@ -214,7 +214,7 @@ final class RequestRules
             $quantity = JsonValue::get($container, 'quantity');
             $stock[] = [$quantity === null ? null : (int) $quantity, BigInt::add(
                 self::dimensionalWeightTicks($box, (int) $divisor, $lengthUnit, $weightUnit),
-                (string) self::weightOf($container, 'tare_weight'),
+                self::heaviestTare($container, $unit),
             )];
         }
         $cap = JsonValue::get($configuration, 'max_containers');
@@ -309,20 +309,50 @@ final class RequestRules
 
     /**
      * Every item's weight times its quantity, plus the heaviest tare, against `MAX_WEIGHT_TICKS`:
-     * no container's gross weight can pass it. Shared with `RequestObjects`. O(items + containers).
+     * no container's gross weight can pass it. A made-to-measure container's tare is its largest
+     * box's. Shared with `RequestObjects`. O(items + containers).
      *
      * @param list<array{0:int,1:int}> $itemWeights weight ticks and quantity
-     * @param list<int> $tares
+     * @param list<string> $tares
      */
     public static function totalWeight(array $itemWeights, array $tares): void
     {
-        $total = (string) ($tares === [] ? 0 : \max($tares));
+        $total = '0';
+        foreach ($tares as $tare) {
+            $total = BigInt::compare($tare, $total) > 0 ? $tare : $total;
+        }
         foreach ($itemWeights as [$weight, $quantity]) {
             $total = BigInt::add($total, BigInt::multiply($weight, $quantity));
         }
         if (BigInt::compare($total, self::MAX_WEIGHT_TICKS) > 0) {
             throw self::refuse('above_maximum', '/items', 'must weigh at most ' . self::MAX_WEIGHT_TICKS . ' ticks in all, with the heaviest tare');
         }
+    }
+
+    /**
+     * The most one container of this type can weigh empty, in ticks: its declared tare, and with a
+     * machine the board of its largest box as well. O(1).
+     *
+     * @param mixed $container
+     */
+    private static function heaviestTare($container, string $unit): string
+    {
+        $declared = self::weightOf($container, 'tare_weight');
+        $machine = JsonValue::get($container, 'made_to_measure');
+        return $machine === null ? (string) $declared : self::largestBoxTare(self::weightOf($machine, 'tare_per_square_metre'),
+            $declared, self::sideTicks(JsonValue::get($container, 'inner_dimensions'), $unit));
+    }
+
+    /**
+     * What the largest box a machine cuts weighs empty: the declared tare plus its board at `$rate`
+     * ticks per square metre, rounded up. Weight grows with every side, so the machine maximum
+     * bounds every box it cuts. Shared with `RequestObjects`. O(1).
+     *
+     * @param array{0:int,1:int,2:int} $largest
+     */
+    public static function largestBoxTare(int $rate, int $declaredTare, array $largest): string
+    {
+        return BigInt::add((string) $declaredTare, MadeToMeasure::perSquareMetre($rate, MadeToMeasure::surfaceArea($largest)));
     }
 
     /** @param mixed $holder */

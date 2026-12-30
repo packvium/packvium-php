@@ -3,6 +3,7 @@ declare(strict_types=1);
 namespace Packvium\Algorithm;
 use Packvium\Config\PackingConfig;
 use Packvium\Domain\ItemInstance;
+use Packvium\Support\StableSorter;
 final class ItemOrdering
 {
     /**
@@ -31,5 +32,16 @@ final class ItemOrdering
         $stop=$item->stopIndex===null?-INF:-(float)$item->stopIndex;
         if($config->objective!=='maximum_value')return [-$item->priority,$stop];
         return [-$item->priority,$stop,-($item->value??0)];
+    }
+
+    /**
+     * The largest items first: the `volume` strategy, and the order an order is finished in.
+     *
+     * @return list<int|float|string>
+     */
+    public static function volumeKey(ItemInstance $instance,PackingConfig $config):array
+    {
+        $dimensions=$instance->dimensions();
+        return array_merge(self::lead($instance,$config), $dimensions->descendingVolumeKey(), [-$dimensions->maxEdge(), -$instance->weight()->ticks, StableSorter::textKey($instance->id())]);
     }
 }

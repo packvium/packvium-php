@@ -273,6 +273,26 @@ final class ResultValidationEdgesTest extends TestCase
         self::assertSame(2.0 ** 62, Ratio::of(Exact::add(Exact::mul(7, Exact::powerOfTwo(62)), 1), 7)->toFloat());
     }
 
+    public static function testAFractionPastTheLargestDoubleIsRefused(): void
+    {
+        // Half a unit in the last place below 2^1024 still rounds up to it; one less does not.
+        $tie = Exact::sub(Exact::powerOfTwo(1024), Exact::powerOfTwo(970));
+        self::assertSame(PHP_FLOAT_MAX, Ratio::integer(Exact::sub($tie, 1))->toFloat());
+        self::assertThrowsMatching(MalformedResult::class, 'too large for a float', static fn() => Ratio::integer($tie)->toFloat());
+        // Both parts are past a double and the fraction is not.
+        self::assertSame(0.5, Ratio::of(Exact::powerOfTwo(1100), Exact::powerOfTwo(1101))->toFloat());
+    }
+
+    public static function testASupportRatioPastTheLargestDoubleIsRefused(): void
+    {
+        $request = self::REQUEST;
+        $request['items'][0]['minimum_support_ratio'] = '1e400';
+        $result = ArrayCodec::pack(self::REQUEST);
+        // The floor needs no support, so the item has to be off it.
+        $result['containers'][0]['placements'][1]['position']['z'] = ['ticks' => 5 * self::MM];
+        self::assertRefused(MalformedResult::SHAPE, 'integer division result too large for a float', $request, $result);
+    }
+
     public static function testTextThatIsNotUtf8IsEscapedByteByByte(): void
     {
         self::assertSame("'a\\x80b'", PyFormat::stringRepr("a\x80b"));
